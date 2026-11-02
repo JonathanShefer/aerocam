@@ -41,9 +41,11 @@ const EXPLANATIONS: Record<CameraProblemKind, Explanation> = {
 interface Props {
   problem: CameraProblem;
   onRetry: () => void;
+  /** Switch to the built-in demo rider. */
+  onUseDemo: () => void;
 }
 
-export function CameraProblemView({ problem, onRetry }: Props) {
+export function CameraProblemView({ problem, onRetry, onUseDemo }: Props) {
   const { title, steps } = EXPLANATIONS[problem.kind];
   return (
     <div className="problem panel" role="alert">
@@ -53,9 +55,14 @@ export function CameraProblemView({ problem, onRetry }: Props) {
           <li key={s}>{s}</li>
         ))}
       </ol>
-      <button className="btn btn-primary" onClick={onRetry} autoFocus>
-        Try again
-      </button>
+      <div className="seg-row">
+        <button className="btn btn-primary" onClick={onRetry} autoFocus>
+          Try again
+        </button>
+        <button className="btn" onClick={onUseDemo}>
+          Use the demo rider
+        </button>
+      </div>
       <p className="problem-detail">{problem.detail}</p>
     </div>
   );

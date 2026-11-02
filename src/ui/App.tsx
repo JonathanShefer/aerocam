@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { listCameras, pickDefaultCamera, type CameraDevice } from '../camera/devices';
 import { ScreenWakeLock } from '../camera/wakeLock';
+import { DEMO_CAMERA_ID, DEMO_CAMERA_LABEL, type DemoPose } from '../camera/demoCamera';
 import { markerPrintPage } from '../calibration/markerPrint';
 import { rulerMetersPerPixel } from '../calibration/scale';
 import type { RecordedTarget } from '../metrics/targetRecorder';
@@ -9,6 +10,7 @@ import { backToAuto, MASK_VIEWS, withTuning, zoneThresholds, type MaskView } fro
 import { deletePosition, listPositions, positionFromRecording, savePosition, type SavedPosition } from '../storage/positions';
 import type { UV } from '../vision/roi';
 import { CameraProblemView } from './components/CameraProblemView';
+import { DemoControls } from './components/DemoControls';
 import { CameraStage, type StageStats } from './components/CameraStage';
 import { MainPanel, type RulerStep } from './components/MainPanel';
 import { SettingsDrawer, type SegmenterStatus } from './components/SettingsDrawer';
@@ -22,6 +24,11 @@ import { PersonSegmenter } from '../vision/personSegmenter';
 import { HandDetector } from '../vision/handDetector';
 import { doneBeep, gestureBeep, goBeep, savedBeep, tickBeep } from './sounds';
 import { VisionPipeline } from '../vision/pipeline';
+
+/** Hosted demo build: start with the demo rider when no camera was chosen. */
+const DEMO_BUILD = import.meta.env.VITE_DEMO === '1';
+/** Demo rider gets back on the bike this long after the background is captured. */
+const DEMO_MOUNT_DELAY_MS = 2500;
 
 /** Seconds to step out of frame before the clean plate is captured. */
 const BACKGROUND_COUNTDOWN_S = 10;
@@ -44,7 +51,10 @@ function toggleFullscreen(): void {
 export function App() {
   const [settings, updateSettings] = useSettings();
   const [attempt, setAttempt] = useState(0);
-  const { stream, problem, status } = useCamera(settings.cameraDeviceId, attempt);
+  const cameraId = settings.cameraDeviceId ?? (DEMO_BUILD ? DEMO_CAMERA_ID : null);
+  const { stream, problem, status, demo } = useCamera(cameraId, attempt);
+  const [demoPose, setDemoPose] = useState<DemoPose>('away');
+  useEffect(() => demo?.setPose(demoPose), [demo, demoPose]);
   const [cameras, setCameras] = useState<CameraDevice[]>([]);
   const [stats, setStats] = useState<StageStats | null>(null);
   const [wakeLockActive, setWakeLockActive] = useState(false);
@@ -239,6 +249,8 @@ export function App() {
 
   const startBackgroundCountdown = useCallback(() => {
     setCountdown((c) => c ?? BACKGROUND_COUNTDOWN_S);
+    // Demo: the rider steps out of the frame, like a real one would.
+    setDemoPose('away');
   }, []);
 
   // Ruler countdown, then the frame freezes for clicking both ends.
@@ -299,6 +311,8 @@ export function App() {
     void listCameras().then((list) => {
       if (cancelled) return;
       setCameras(list);
+      // The demo scene is chosen on purpose: never swap it for a real camera.
+      if (demo) return;
       const activeId = stream.getVideoTracks()[0]?.getSettings().deviceId ?? null;
       const preferred = pickDefaultCamera(list, settingsRef.current.cameraDeviceId);
       const chosen = preferred ?? activeId;
@@ -309,7 +323,7 @@ export function App() {
     return () => {
       cancelled = true;
     };
-  }, [stream, updateSettings]);
+  }, [stream, demo, updateSettings]);
 
   // Keep the screen awake while live.
   useEffect(() => {
@@ -366,6 +380,12 @@ export function App() {
   const trainingReading = vision?.training ?? null;
   useCues(trainingReading && trainingReading.zone !== null ? trainingReading.hold.outOfGreenMs : null, settings.training);
   const nextName = `Aero ${positions.length + 1}`;
+  const backgroundReady = vision?.background.status === 'ready' && vision.tuning.phase !== 'checking-empty';
+  useEffect(() => {
+    if (!demo || !backgroundReady || demoPose !== 'away') return;
+    const t = window.setTimeout(() => setDemoPose('aero'), DEMO_MOUNT_DELAY_MS);
+    return () => window.clearTimeout(t);
+  }, [demo, backgroundReady]); // eslint-disable-line react-hooks/exhaustive-deps
   const recordingNow = trainingReading?.recorder.status === 'recording';
   // No gesture while counting down, recording, capturing the background or calibrating.
   const busy =
@@ -378,7 +398,8 @@ export function App() {
   busyRef.current = busy;
   const gesture = vision?.gesture ?? null;
 
-  const activeLabel = cameras.find((c) => c.deviceId === settings.cameraDeviceId)?.label ?? '';
+  const cameraOptions = [...cameras, { deviceId: DEMO_CAMERA_ID, label: DEMO_CAMERA_LABEL }];
+  const activeLabel = cameraOptions.find((c) => c.deviceId === cameraId)?.label ?? '';
 
   return (
     <div className="app">
@@ -477,7 +498,16 @@ export function App() {
             </div>
           )}
           {status === 'starting' && <div className="stage-message">Starting camera…</div>}
-          {problem && <CameraProblemView problem={problem} onRetry={retry} />}
+          {problem && (
+            <CameraProblemView problem={problem} onRetry={retry} onUseDemo={() => updateSettings({ cameraDeviceId: DEMO_CAMERA_ID })} />
+          )}
+          {demo && (
+            <DemoControls
+              pose={demoPose}
+              onPose={setDemoPose}
+              onShowHands={settings.training.gestureStart ? onGesture : null}
+            />
+          )}
         </div>
         <MainPanel
           vision={vision}
@@ -526,7 +556,8 @@ export function App() {
           <SettingsDrawer
             settings={settings}
             onChange={updateSettings}
-            cameras={cameras}
+            cameras={cameraOptions}
+            cameraId={cameraId}
             onRescan={retry}
             stats={status === 'live' ? stats : null}
             cameraLabel={activeLabel}

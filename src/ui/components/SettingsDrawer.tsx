@@ -36,6 +36,8 @@ interface Props {
   settings: Settings;
   onChange: (patch: Partial<Settings>) => void;
   cameras: CameraDevice[];
+  /** Camera in use (may be the demo rider). */
+  cameraId: string | null;
   onRescan: () => void;
   stats: StageStats | null;
   cameraLabel: string;
@@ -78,13 +80,13 @@ export function SettingsDrawer(props: Props) {
         <div className="seg-row">
           <select
             className="field"
-            value={settings.cameraDeviceId ?? ''}
+            value={props.cameraId ?? ''}
             onChange={(e) => onChange({ cameraDeviceId: e.target.value || null })}
             disabled={cameras.length === 0}
             aria-label="Camera"
           >
             {cameras.length === 0 && <option value="">No cameras listed</option>}
-            {settings.cameraDeviceId === null && cameras.length > 0 && <option value="">Choose camera…</option>}
+            {props.cameraId === null && cameras.length > 0 && <option value="">Choose camera…</option>}
             {cameras.map((c) => (
               <option key={c.deviceId} value={c.deviceId}>
                 {c.label}
