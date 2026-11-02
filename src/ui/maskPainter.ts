@@ -13,6 +13,7 @@ const SILHOUETTE = rgba(52, 211, 153, 150);
 const NEUTRAL = rgba(186, 198, 214, 120);
 const WHY = rgba(220, 20, 40, 235);
 const OUTLINE = rgba(255, 255, 255, 230);
+const SPLIT = rgba(165, 180, 252, 200);
 const BACKGROUND_ONLY = rgba(56, 189, 248, 160);
 const PERSON_ONLY = rgba(232, 121, 249, 160);
 const OUTSIDE_ROI = rgba(0, 0, 0, 120);
@@ -27,6 +28,8 @@ export interface TrainingPaint {
   fill: number | null;
   why: Mask | null;
   outline: Mask | null;
+  /** Bars line: above it is judged (upper body), below it the legs are ignored. */
+  splitRow?: number | null;
 }
 
 const NO_TRAINING: TrainingPaint = { fill: null, why: null, outline: null };
@@ -73,5 +76,10 @@ export function paintMasks(
         }
       }
     }
+  }
+  const split = training.splitRow;
+  if (split !== null && split !== undefined && view === 'silhouette') {
+    const y = Math.round(split);
+    if (y >= 0 && y < height) for (let x = 0; x < width; x += 1) if (x % 12 < 6) out[y * width + x] = SPLIT;
   }
 }

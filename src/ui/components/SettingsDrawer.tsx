@@ -159,6 +159,17 @@ export function SettingsDrawer(props: Props) {
           decimals={1}
           onChange={(v) => setTraining({ redAbovePct: v, yellowAbovePct: Math.min(tr.yellowAbovePct, v - 0.5) })}
         />
+        <label className="field-row">
+          <span>Judge position on</span>
+          <select
+            className="field"
+            value={tr.zoneBasis}
+            onChange={(e) => setTraining({ zoneBasis: e.target.value === 'whole' ? 'whole' : 'upper' })}
+          >
+            <option value="upper">Upper body (legs ignored)</option>
+            <option value="whole">Whole silhouette</option>
+          </select>
+        </label>
         <Slider label="Fill opacity" value={tr.fillOpacity} range={TRAINING_RANGES.fillOpacity} onChange={(v) => setTraining({ fillOpacity: v })} />
         <Check label="Show why (red where you stick out)" checked={tr.showWhy} onChange={(v) => setTraining({ showWhy: v })} />
         <Check label="Target outline" checked={tr.showTargetOutline} onChange={(v) => setTraining({ showTargetOutline: v })} />

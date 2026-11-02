@@ -13,6 +13,7 @@ const rec: RecordedTarget = {
   maskHeight: 3,
   markerCenter: { x: 1, y: 2 },
   frames: 450,
+  upper: { splitRow: 1, areaPx: 50_000, areaM2: 0.2, headHeightPx: 120, widthPx: 300 },
 };
 
 function pos(name: string, areaM2: number | null, areaPx: number, cameraWidth = 1280): SavedPosition {

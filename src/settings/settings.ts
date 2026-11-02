@@ -56,6 +56,8 @@ export interface TrainingSettings {
   gestureStart: boolean;
   /** Beep each countdown second, at the start and end of a recording. */
   countdownBeeps: boolean;
+  /** Judge zones on the upper body (above the bars; legs ignored) or the whole silhouette. */
+  zoneBasis: 'upper' | 'whole';
 }
 
 export interface PhysicsSettings {
@@ -139,6 +141,7 @@ export const DEFAULT_TRAINING: Readonly<TrainingSettings> = Object.freeze({
   cueAfterSeconds: 5,
   gestureStart: true,
   countdownBeeps: true,
+  zoneBasis: 'upper',
 });
 
 export const DEFAULT_SETTINGS: Readonly<Settings> = Object.freeze({
@@ -235,6 +238,7 @@ function parseTraining(value: unknown): TrainingSettings {
     const v = value[key];
     if (typeof v === 'boolean') t[key] = v;
   }
+  if (value['zoneBasis'] === 'upper' || value['zoneBasis'] === 'whole') t.zoneBasis = value['zoneBasis'];
   // Red must start above yellow.
   if (t.redAbovePct <= t.yellowAbovePct) {
     t.yellowAbovePct = DEFAULT_TRAINING.yellowAbovePct;

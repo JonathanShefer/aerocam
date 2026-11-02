@@ -377,3 +377,15 @@ roadmap doc (https://claude.ai/artifact/F21FCiuEk72snhz7B5sczk).
   Speed Mode need the devices.
 - Phases 6 and 9 untouched (need a pose model download + real video / real measurements).
 
+## 7e. Upper-body judging (2026-11-02)
+
+The air only sees the outline, and the legs move every stroke, so zones are judged on the silhouette
+**above the bars** (`training.zoneBasis` 'upper', default; 'whole' in Settings → Training). The split
+line is the top edge of the ArUco marker (tape it at bar / stem height), else the target's stored split.
+`vision/silhouetteShape.ts` measures upper area, head top and widest row; the controller smooths them
+(rolling median) and the HUD shows "Head +x.x cm" and "Width" vs the target. Targets store `upper`
+(old positions fall back to the whole silhouette). Demo: head up = +10.9% upper vs +4.5% whole, head
++2.9 cm (true ≈ 3.1). Zone limits (2% / 5%) were set for the whole silhouette: on the upper body the
+same head lift reads about 2× larger — retune on the bike. Edge super-resolution / sub-pixel area were
+judged not worth it yet (the 3 s median already averages ~90 frames of edge noise); revisit after phase 9.
+

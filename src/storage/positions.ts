@@ -1,4 +1,4 @@
-import type { Point, RecordedTarget } from '../metrics/targetRecorder';
+import type { Point, RecordedTarget, UpperBody } from '../metrics/targetRecorder';
 
 /** A saved target position. Stored only in this browser's IndexedDB. */
 export interface SavedPosition {
@@ -14,6 +14,8 @@ export interface SavedPosition {
   maskWidth: number;
   maskHeight: number;
   markerCenter: Point | null;
+  /** Upper-body reference; null for positions saved before it existed. */
+  upper: UpperBody | null;
   /** JPEG of the camera frame at the end of the recording (raw, not mirrored). */
   snapshot: Blob | null;
 }
@@ -32,6 +34,7 @@ export function positionFromRecording(rec: RecordedTarget, name: string, snapsho
     maskWidth: rec.maskWidth,
     maskHeight: rec.maskHeight,
     markerCenter: rec.markerCenter,
+    upper: rec.upper,
     snapshot,
   };
 }
@@ -57,6 +60,20 @@ export function parsePosition(v: unknown): SavedPosition | null {
   if (isRecord(markerCenter) && typeof markerCenter['x'] === 'number' && typeof markerCenter['y'] === 'number') {
     center = { x: markerCenter['x'], y: markerCenter['y'] };
   }
+  let upperBody: UpperBody | null = null;
+  const up = v['upper'];
+  if (isRecord(up)) {
+    const { splitRow, areaPx: ua, areaM2: um, headHeightPx, widthPx } = up;
+    if ([splitRow, ua, headHeightPx, widthPx].every((n) => typeof n === 'number' && Number.isFinite(n))) {
+      upperBody = {
+        splitRow: splitRow as number,
+        areaPx: ua as number,
+        areaM2: typeof um === 'number' ? um : null,
+        headHeightPx: headHeightPx as number,
+        widthPx: widthPx as number,
+      };
+    }
+  }
   const blob = typeof Blob !== 'undefined' && snapshot instanceof Blob ? snapshot : null;
   return {
     id,
@@ -71,6 +88,7 @@ export function parsePosition(v: unknown): SavedPosition | null {
     maskWidth,
     maskHeight,
     markerCenter: center,
+    upper: upperBody,
     snapshot: blob,
   };
 }

@@ -83,6 +83,7 @@ interface Props {
   fillOpacity: number;
   showWhy: boolean;
   showTargetOutline: boolean;
+  zoneBasis: 'upper' | 'whole';
   /** A target recording finished: its data plus a JPEG of the frame. */
   onRecorded: (rec: RecordedTarget, snapshot: Blob | null) => void;
   /** Hand detector; null while loading or when the gesture start is off. */
@@ -209,6 +210,10 @@ export function CameraStage(props: Props) {
         markerCenter: corners
           ? { x: (corners[0].x + corners[1].x + corners[2].x + corners[3].x) / 4, y: (corners[0].y + corners[1].y + corners[2].y + corners[3].y) / 4 }
           : null,
+        // The marker sits at the front of the bike, at the bars: its top edge splits upper body from legs.
+        splitRow: corners
+          ? (Math.min(corners[0].y, corners[1].y, corners[2].y, corners[3].y) * frame.height) / frame.cameraHeight
+          : null,
       });
       // Hands-free start: two open hands held up.
       if (p.handDetector && p.gestureArmed && !p.frozen && now - lastGestureCheck >= GESTURE_INTERVAL_MS) {
@@ -248,6 +253,7 @@ export function CameraStage(props: Props) {
           fill,
           why: fill !== null && p.showWhy && reading.zone !== null && reading.zone !== 'green' ? training.whyMask() : null,
           outline: fill !== null && p.showTargetOutline ? training.outlineMask() : null,
+          splitRow: fill !== null && p.zoneBasis === 'upper' ? training.splitRow() : null,
         });
         maskCtx.putImageData(image, 0, 0);
       } else {

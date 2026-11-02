@@ -1,5 +1,6 @@
 import { median } from '../calibration/scale';
 import type { Mask } from '../vision/maskOps';
+import { measureShape, middleRow } from '../vision/silhouetteShape';
 
 /** How long the best position is recorded. */
 export const TARGET_RECORD_MS = 15_000;
@@ -28,6 +29,20 @@ export interface RecordedTarget {
   /** Median marker center (camera px) during the recording, for aligning masks later. */
   markerCenter: Point | null;
   frames: number;
+  /** Upper body (above `splitRow`): median area and outline measures, camera px. */
+  upper: UpperBody | null;
+}
+
+/** The part of the silhouette that holds the position: above the bars. */
+export interface UpperBody {
+  /** Split row in processing px when recorded (fallback when no marker is seen later). */
+  splitRow: number;
+  areaPx: number;
+  areaM2: number | null;
+  /** Head top above the split line, camera px. */
+  headHeightPx: number;
+  /** Widest extent above the split line, camera px. */
+  widthPx: number;
 }
 
 export interface FrameSample {
@@ -41,6 +56,8 @@ export interface FrameSample {
   maskWidth: number;
   maskHeight: number;
   markerCenter: Point | null;
+  /** Bars line in processing px (top of the marker) when the marker is seen; else null. */
+  splitRow: number | null;
 }
 
 export type RecorderState = { status: 'idle' } | { status: 'recording'; progress: number } | { status: 'done' } | { status: 'failed'; reason: string };
@@ -59,6 +76,11 @@ export class TargetRecorder {
   private result: RecordedTarget | null = null;
   private failure: string | null = null;
   private lastProgress = 0;
+  private split: number | null = null;
+  private upperAreas: number[] = [];
+  private upperAreasM2: number[] = [];
+  private headHeights: number[] = [];
+  private widths: number[] = [];
 
   constructor(private readonly durationMs = TARGET_RECORD_MS) {}
 
@@ -75,6 +97,11 @@ export class TargetRecorder {
     this.result = null;
     this.failure = null;
     this.lastProgress = 0;
+    this.split = null;
+    this.upperAreas = [];
+    this.upperAreasM2 = [];
+    this.headHeights = [];
+    this.widths = [];
   }
 
   cancel(): void {
@@ -124,10 +151,26 @@ export class TargetRecorder {
     }
     const counts = this.counts!;
     for (let i = 0; i < counts.length; i++) if (s.silhouette[i]) counts[i]!++;
+    this.addUpper(s);
 
     const elapsed = s.t - this.startT;
     this.lastProgress = Math.min(1, elapsed / this.durationMs);
     if (elapsed >= this.durationMs) this.finish();
+  }
+
+  private addUpper(s: FrameSample): void {
+    this.split ??= s.splitRow ?? middleRow(s.silhouette, s.maskWidth, s.maskHeight);
+    const split = s.splitRow ?? this.split;
+    if (split === null) return;
+    const sx = s.cameraWidth / s.maskWidth;
+    const sy = s.cameraHeight / s.maskHeight;
+    const shape = measureShape(s.silhouette, s.maskWidth, s.maskHeight, split);
+    if (shape.headTopRow === null || shape.upperWidthPx === null) return;
+    const px = shape.upperPx * sx * sy;
+    this.upperAreas.push(px);
+    if (s.metersPerPixel !== null) this.upperAreasM2.push(px * s.metersPerPixel * s.metersPerPixel);
+    this.headHeights.push((split - shape.headTopRow) * sy);
+    this.widths.push(shape.upperWidthPx * sx);
   }
 
   private fail(reason: string): void {
@@ -162,6 +205,16 @@ export class TargetRecorder {
       maskHeight: size.mh,
       markerCenter: centered ? { x: median(this.centersX), y: median(this.centersY) } : null,
       frames,
+      upper:
+        this.split !== null && this.upperAreas.length >= frames / 2
+          ? {
+              splitRow: this.split,
+              areaPx: median(this.upperAreas),
+              areaM2: this.upperAreasM2.length >= frames / 2 ? median(this.upperAreasM2) : null,
+              headHeightPx: median(this.headHeights),
+              widthPx: median(this.widths),
+            }
+          : null,
     };
   }
 }

@@ -115,6 +115,8 @@ export function App() {
   const activeTargetId = activeTarget?.id ?? null;
   useEffect(() => training.setTarget(activeTarget), [training, activeTargetId]);
   useEffect(() => training.setThresholds(zoneThresholds(settings.training)), [training, settings.training]);
+  useEffect(() => training.setZoneBasis(settings.training.zoneBasis), [training, settings.training.zoneBasis]);
+  useEffect(() => training.setSmoothing(settings.smoothingSeconds * 1000), [training, settings.smoothingSeconds]);
   // A target id whose position is gone (deleted elsewhere) is cleared once the list is loaded.
   useEffect(() => {
     if (positionsLoaded && settings.activeTargetId !== null && activeTarget === null) updateSettings({ activeTargetId: null });
@@ -493,13 +495,14 @@ export function App() {
               fillOpacity={settings.training.fillOpacity}
               showWhy={settings.training.showWhy}
               showTargetOutline={settings.training.showTargetOutline}
+              zoneBasis={settings.training.zoneBasis}
               onRecorded={onRecorded}
               handDetector={handDetector}
               gestureArmed={!busy}
               onGesture={onGesture}
             />
           )}
-          {activeTarget && vision && <TrainingHud reading={vision.training} strip={vision.strip} targetName={activeTarget.name} physics={settings.physics} />}
+          {activeTarget && vision && <TrainingHud reading={vision.training} strip={vision.strip} targetName={activeTarget.name} physics={settings.physics} metersPerPixel={vision.metersPerPixel} />}
           {gesture?.status === 'holding' && (
             <div className="countdown gesture-hold">
               <span className="countdown-number">✋✋</span>

@@ -1,7 +1,9 @@
 import type { Mask } from '../vision/maskOps';
 import { excessOverTarget, maskOutline, shiftMask } from '../vision/targetMask';
+import { measureShape } from '../vision/silhouetteShape';
+import { RollingMedian } from './smoothing';
 import { HoldTracker, type HoldSummary, type StripCell } from './holdTracker';
-import { TargetRecorder, type FrameSample, type Point, type RecorderState, type RecordedTarget } from './targetRecorder';
+import { TargetRecorder, type FrameSample, type Point, type RecorderState, type RecordedTarget, type UpperBody } from './targetRecorder';
 import { classifyDelta, targetDelta, type TargetArea, type TargetDelta, type Zone, type ZoneThresholds } from './zones';
 
 /** Smoothed area this far below the target = rider out of frame → paused. */
@@ -12,7 +14,12 @@ export interface TrainingTarget extends TargetArea {
   maskWidth: number;
   maskHeight: number;
   markerCenter: Point | null;
+  /** Upper-body reference (positions saved before it existed have none). */
+  upper: UpperBody | null;
 }
+
+/** What the zones are judged on. */
+export type ZoneBasis = 'upper' | 'whole';
 
 export interface TrainingFrame extends FrameSample {
   /** Rolling median of areaPx: zones are judged on this, never on the raw value. */
@@ -27,6 +34,10 @@ export interface TrainingReading {
   recorder: RecorderState;
   /** Live pixels outside the (aligned) target silhouette, processing px. */
   excessPx: number;
+  /** What the delta was measured on (upper body falls back to whole when unavailable). */
+  basis: ZoneBasis;
+  /** Head height and upper width vs the target, camera px (positive = higher / wider). */
+  shape: { headPx: number; widthPx: number } | null;
 }
 
 /**
@@ -46,9 +57,31 @@ export class TrainingController {
     hold: this.hold.summary(),
     recorder: { status: 'idle' },
     excessPx: 0,
+    basis: 'whole',
+    shape: null,
   };
+  private readonly upperArea: RollingMedian;
+  private readonly headHeight: RollingMedian;
+  private readonly upperWidth: RollingMedian;
+  private zoneBasis: ZoneBasis = 'upper';
+  private lastSplit: number | null = null;
 
-  constructor(private thresholds: ZoneThresholds) {}
+  constructor(
+    private thresholds: ZoneThresholds,
+    smoothingMs = 3000,
+  ) {
+    this.upperArea = new RollingMedian(smoothingMs);
+    this.headHeight = new RollingMedian(smoothingMs);
+    this.upperWidth = new RollingMedian(smoothingMs);
+  }
+
+  setSmoothing(ms: number): void {
+    for (const m of [this.upperArea, this.headHeight, this.upperWidth]) m.setWindow(ms);
+  }
+
+  setZoneBasis(basis: ZoneBasis): void {
+    this.zoneBasis = basis;
+  }
 
   setThresholds(t: ZoneThresholds): void {
     this.thresholds = t;
@@ -58,6 +91,7 @@ export class TrainingController {
   setTarget(target: TrainingTarget | null): void {
     this.target = target;
     this.hold.reset();
+    for (const m of [this.upperArea, this.headHeight, this.upperWidth]) m.reset();
     if (target) {
       this.targetOutline = new Uint8Array(target.mask.length);
       maskOutline(target.mask, target.maskWidth, target.maskHeight, this.targetOutline);
@@ -92,14 +126,31 @@ export class TrainingController {
     let delta: TargetDelta | null = null;
     let zone: Zone | null = null;
     let excessPx = 0;
+    let basis: ZoneBasis = 'whole';
+    let wholeDelta: number | null = null;
+    let shape: TrainingReading['shape'] = null;
     if (target) {
       delta = targetDelta(f.smoothedPx, f.metersPerPixel, f.cameraWidth, f.cameraHeight, target);
-      const present = delta !== null && delta.delta > ABSENT_DELTA;
+      // Presence is judged on the whole silhouette, whatever the zones use.
+      wholeDelta = delta?.delta ?? null;
+      const upper = this.measureUpper(f, target);
+      if (upper && target.upper) {
+        shape = { headPx: upper.headPx - target.upper.headHeightPx, widthPx: upper.widthPx - target.upper.widthPx };
+        if (this.zoneBasis === 'upper' && delta) {
+          const upperTarget = { ...target, areaPx: target.upper.areaPx, areaM2: target.upper.areaM2 };
+          const d = targetDelta(upper.areaPx, f.metersPerPixel, f.cameraWidth, f.cameraHeight, upperTarget);
+          if (d) {
+            delta = d;
+            basis = 'upper';
+          }
+        }
+      }
+      const present = wholeDelta !== null && wholeDelta > ABSENT_DELTA;
       if (delta && present && !this.recorder.isRecording) zone = classifyDelta(delta.delta, this.thresholds);
       excessPx = this.updateMasks(f, target);
     }
     this.hold.add(f.t, zone);
-    this.last = { delta, zone, hold: this.hold.summary(), recorder: this.recorder.state(), excessPx };
+    this.last = { delta, zone, hold: this.hold.summary(), recorder: this.recorder.state(), excessPx, basis, shape };
     return this.last;
   }
 
@@ -111,6 +162,11 @@ export class TrainingController {
     return this.hold.stripCells();
   }
 
+  /** Bars line used in the last frame, processing px (null without one). */
+  splitRow(): number | null {
+    return this.target ? this.lastSplit : null;
+  }
+
   /** "Why" pixels of the last frame (live outside target), or null without a matching target. */
   whyMask(): Mask | null {
     return this.why;
@@ -119,6 +175,22 @@ export class TrainingController {
   /** Target outline aligned to the live frame, or null. */
   outlineMask(): Mask | null {
     return this.outline;
+  }
+
+  /** Smoothed upper-body area and outline, camera px; null without a split line or a silhouette. */
+  private measureUpper(f: TrainingFrame, target: TrainingTarget): { areaPx: number; headPx: number; widthPx: number } | null {
+    const split = f.splitRow ?? target.upper?.splitRow ?? null;
+    this.lastSplit = split;
+    if (split === null) return null;
+    const s = measureShape(f.silhouette, f.maskWidth, f.maskHeight, split);
+    if (s.headTopRow === null || s.upperWidthPx === null) return null;
+    const sx = f.cameraWidth / f.maskWidth;
+    const sy = f.cameraHeight / f.maskHeight;
+    return {
+      areaPx: this.upperArea.add(f.t, s.upperPx * sx * sy),
+      headPx: this.headHeight.add(f.t, (split - s.headTopRow) * sy),
+      widthPx: this.upperWidth.add(f.t, s.upperWidthPx * sx),
+    };
   }
 
   private updateMasks(f: TrainingFrame, target: TrainingTarget): number {

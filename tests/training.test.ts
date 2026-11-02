@@ -163,6 +163,7 @@ function sample(t: number, areaPx: number, silhouette: Uint8Array, extra: Partia
     maskWidth: 100,
     maskHeight: 100,
     markerCenter: { x: 640, y: 500 },
+    splitRow: null,
     ...extra,
   };
 }
@@ -225,6 +226,7 @@ describe('TrainingController', () => {
     maskWidth: 100,
     maskHeight: 100,
     markerCenter: { x: 640, y: 500 },
+    upper: null,
   };
   const frame = (t: number, smoothedPx: number): TrainingFrame => ({ ...sample(t, smoothedPx, mask), smoothedPx });
 
@@ -262,7 +264,7 @@ describe('training performance', () => {
     const mask = fillRect(emptyMask(w, h), w, 200, 60, 440, 360);
     const live = fillRect(emptyMask(w, h), w, 195, 50, 445, 360);
     const c = new TrainingController(T);
-    c.setTarget({ areaPx: 100_000, areaM2: null, cameraWidth: 1280, cameraHeight: 720, mask, maskWidth: w, maskHeight: h, markerCenter: { x: 640, y: 500 } });
+    c.setTarget({ areaPx: 100_000, areaM2: null, cameraWidth: 1280, cameraHeight: 720, mask, maskWidth: w, maskHeight: h, markerCenter: { x: 640, y: 500 }, upper: null });
     const f = (t: number): TrainingFrame => ({
       t,
       areaPx: 104_000,
@@ -274,6 +276,7 @@ describe('training performance', () => {
       maskWidth: w,
       maskHeight: h,
       markerCenter: { x: 650, y: 500 },
+      splitRow: null,
     });
     for (let i = 0; i < 5; i++) c.update(f(i * 33));
     const t0 = performance.now();
@@ -282,5 +285,65 @@ describe('training performance', () => {
     const ms = (performance.now() - t0) / n;
     expect(c.reading().zone).toBe('yellow');
     expect(ms).toBeLessThan(6);
+  });
+});
+
+describe('upper-body basis', () => {
+  // 100×100 processing frame = 1000×1000 camera px (10× each way), split at row 50.
+  const w = 100;
+  const rider = (headTop: number) => {
+    const m = emptyMask(w, w);
+    fillRect(m, w, 45, headTop, 55, 20); // head
+    fillRect(m, w, 30, 20, 70, 50); // torso + arms: 1,200 px
+    fillRect(m, w, 40, 50, 60, 90); // legs: 800 px
+    return m;
+  };
+  const target: TrainingTarget = {
+    areaPx: (100 + 1200 + 800) * 100,
+    areaM2: null,
+    cameraWidth: 1000,
+    cameraHeight: 1000,
+    mask: rider(10),
+    maskWidth: w,
+    maskHeight: w,
+    markerCenter: null,
+    upper: { splitRow: 50, areaPx: 1300 * 100, areaM2: null, headHeightPx: 400, widthPx: 400 },
+  };
+  const frame = (t: number, m: Uint8Array, px: number): TrainingFrame => ({
+    t,
+    areaPx: px,
+    smoothedPx: px,
+    metersPerPixel: null,
+    cameraWidth: 1000,
+    cameraHeight: 1000,
+    silhouette: m,
+    maskWidth: w,
+    maskHeight: w,
+    markerCenter: null,
+    splitRow: 50,
+  });
+
+  it('judges zones on the upper body and reports the head rise', () => {
+    const c = new TrainingController(T);
+    c.setTarget(target);
+    // Head 5 rows higher: +50 px of 1,300 upper (+3.8%) but only +2.4% of the whole silhouette.
+    const raised = rider(5);
+    const r = c.update(frame(0, raised, 2150 * 100));
+    expect(r.basis).toBe('upper');
+    expect(r.delta?.delta).toBeCloseTo(50 / 1300, 6);
+    expect(r.zone).toBe('yellow');
+    expect(r.shape).toEqual({ headPx: 50, widthPx: 0 });
+  });
+
+  it('falls back to the whole silhouette when set to whole or the target has no upper data', () => {
+    const c = new TrainingController(T);
+    c.setZoneBasis('whole');
+    c.setTarget(target);
+    expect(c.update(frame(0, rider(10), 2100 * 100)).basis).toBe('whole');
+    const old = new TrainingController(T);
+    old.setTarget({ ...target, upper: null });
+    const r = old.update(frame(0, rider(10), 2100 * 100));
+    expect(r.basis).toBe('whole');
+    expect(r.shape).toBeNull();
   });
 });

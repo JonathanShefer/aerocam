@@ -10,6 +10,16 @@ interface Props {
   strip: readonly StripCell[];
   targetName: string;
   physics: PhysicsSettings;
+  /** Scale, to show head and width changes in cm; px when not calibrated. */
+  metersPerPixel: number | null;
+}
+
+/** "+1.5 cm" (or px when not calibrated), sign always shown. */
+function lengthText(px: number, mpp: number | null): string {
+  // Round first, so a tiny change never shows as "−0.0".
+  const value = mpp === null ? Math.round(px) : Math.round(px * mpp * 1000) / 10;
+  const sign = value > 0 ? '+' : value < 0 ? '−' : '±';
+  return mpp === null ? `${sign}${Math.abs(value)} px` : `${sign}${Math.abs(value).toFixed(1)} cm`;
 }
 
 /** Estimated cost of the current position vs the target: speed at the reference power, watts at the reference speed. */
@@ -26,7 +36,7 @@ export function positionCost(delta: number, p: PhysicsSettings): { speedKmh: num
 const PAUSED_CSS = 'rgba(148, 163, 184, 0.35)';
 
 /** Over the video while a target is active: stats bar on top, 5-minute zone strip at the bottom. */
-export function TrainingHud({ reading, strip, targetName, physics }: Props) {
+export function TrainingHud({ reading, strip, targetName, physics, metersPerPixel }: Props) {
   const { delta, zone, hold } = reading;
   // Paused (out of frame) shows no delta: "-100%" would only confuse.
   const pct = delta && zone !== null ? delta.delta * 100 : null;
@@ -52,7 +62,13 @@ export function TrainingHud({ reading, strip, targetName, physics }: Props) {
           <HudStat label="W/kg" value="–" />
           <HudStat label="Distance" value="–" unit="km" />
           <span className="hud-sep" />
-          <HudStat label={`vs ${targetName}`} value={deltaText} className={zoneClass} />
+          <HudStat label={`vs ${targetName}${reading.basis === 'upper' ? ' · upper body' : ''}`} value={deltaText} className={zoneClass} />
+          {reading.shape && zone !== null && (
+            <>
+              <HudStat label="Head" value={lengthText(reading.shape.headPx, metersPerPixel)} />
+              <HudStat label="Width" value={lengthText(reading.shape.widthPx, metersPerPixel)} />
+            </>
+          )}
           <HudStat
             label="Time in green"
             value={formatDuration(hold.greenMs)}
