@@ -19,6 +19,17 @@ describe('silhouette shape', () => {
     expect(s.upperPx).toBe(100 + 1200);
     expect(s.headTopRow).toBe(10);
     expect(s.upperWidthPx).toBe(40);
+    expect(s.centerX).toBeCloseTo(49.5, 10); // symmetric about x = 49.5
+    // head rows 10–19 (100 px, mean 14.5) + torso rows 20–49 (1,200 px, mean 34.5)
+    expect(s.centerY).toBeCloseTo((100 * 14.5 + 1200 * 34.5) / 1300, 10);
+  });
+
+  it('a sideways shift moves the centre', () => {
+    const m = emptyMask(w, h);
+    fillRect(m, w, 40, 20, 60, 50);
+    const shifted = emptyMask(w, h);
+    fillRect(shifted, w, 45, 20, 65, 50);
+    expect(measureShape(shifted, w, h, 50).centerX! - measureShape(m, w, h, 50).centerX!).toBeCloseTo(5, 10);
   });
 
   it('a raised head moves the head top and adds upper area; legs do not count', () => {
@@ -38,7 +49,7 @@ describe('silhouette shape', () => {
 
   it('clamps the split and handles an empty mask', () => {
     expect(measureShape(rider(), w, h, 500).upperPx).toBe(100 + 1200 + 800);
-    expect(measureShape(emptyMask(w, h), w, h, 50)).toEqual({ upperPx: 0, headTopRow: null, upperWidthPx: null });
+    expect(measureShape(emptyMask(w, h), w, h, 50)).toEqual({ upperPx: 0, headTopRow: null, upperWidthPx: null, centerX: null, centerY: null });
     expect(middleRow(rider(), w, h)).toBe((10 + 89) / 2);
     expect(middleRow(emptyMask(w, h), w, h)).toBeNull();
   });

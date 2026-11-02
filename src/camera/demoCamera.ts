@@ -4,11 +4,12 @@ import { markerBits, MARKER_GRID } from '../calibration/arucoDictionary';
 export const DEMO_CAMERA_ID = 'aerocam-demo';
 export const DEMO_CAMERA_LABEL = 'Demo rider (no camera)';
 
-export type DemoPose = 'away' | 'aero' | 'head-up' | 'upright';
+export type DemoPose = 'away' | 'aero' | 'head-up' | 'lean' | 'upright';
 export const DEMO_POSES: readonly { id: DemoPose; label: string }[] = [
   { id: 'away', label: 'Off the bike' },
   { id: 'aero', label: 'Aero' },
   { id: 'head-up', label: 'Head up' },
+  { id: 'lean', label: 'Lean left' },
   { id: 'upright', label: 'Sit up' },
 ];
 
@@ -28,12 +29,15 @@ interface Shape {
   shoulderHalf: number;
   /** 0 = hands together on the extensions (aero), 1 = hands wide on the hoods. */
   handsWide: number;
+  /** Upper body shifted sideways, image px (+ = image right = the rider's left). */
+  shiftX: number;
 }
 
 const SHAPES: Record<Exclude<DemoPose, 'away'>, Shape> = {
-  aero: { headY: 214, shoulderY: 246, shoulderHalf: 78, handsWide: 0 },
-  'head-up': { headY: 192, shoulderY: 238, shoulderHalf: 80, handsWide: 0 },
-  upright: { headY: 132, shoulderY: 186, shoulderHalf: 90, handsWide: 1 },
+  aero: { headY: 214, shoulderY: 246, shoulderHalf: 78, handsWide: 0, shiftX: 0 },
+  'head-up': { headY: 192, shoulderY: 238, shoulderHalf: 80, handsWide: 0, shiftX: 0 },
+  lean: { headY: 214, shoulderY: 246, shoulderHalf: 78, handsWide: 0, shiftX: 18 },
+  upright: { headY: 132, shoulderY: 186, shoulderHalf: 90, handsWide: 1, shiftX: 0 },
 };
 
 const lerp = (a: number, b: number, k: number) => a + (b - a) * k;
@@ -90,6 +94,7 @@ export class DemoCamera {
         shoulderY: lerp(this.shape.shoulderY, goal.shoulderY, k),
         shoulderHalf: lerp(this.shape.shoulderHalf, goal.shoulderHalf, k),
         handsWide: lerp(this.shape.handsWide, goal.handsWide, k),
+        shiftX: lerp(this.shape.shiftX, goal.shiftX, k),
       };
     }
 
@@ -139,6 +144,9 @@ export class DemoCamera {
       roundRect(ctx, foot.x - 16, foot.y - 6, 32, 16, 7);
     }
 
+    // Torso, arms and head can shift sideways (leaning); bars and marker stay with the bike.
+    ctx.save();
+    ctx.translate(s.shiftX, 0);
     // Torso (navy jersey), foreshortened in aero.
     ctx.fillStyle = '#1f2f57';
     ctx.beginPath();
@@ -158,12 +166,14 @@ export class DemoCamera {
       stroke(ctx, '#c9977a', 22, elbow, hand);
     }
 
-    // Bars and extension pads.
+    // Bars and extension pads stay with the bike.
+    ctx.translate(-s.shiftX, 0);
     ctx.fillStyle = '#0f1012';
     roundRect(ctx, CX - 96, 292, 192, 9, 4);
     roundRect(ctx, CX - 54, 280, 28, 10, 4);
     roundRect(ctx, CX + 26, 280, 28, 10, 4);
 
+    ctx.translate(s.shiftX, 0);
     // Head: face under a white aero helmet with a dark visor.
     ctx.fillStyle = '#c9977a';
     ellipse(ctx, CX, s.headY + 16, 23, 24);
@@ -172,6 +182,7 @@ export class DemoCamera {
     ctx.fillStyle = '#23262d';
     roundRect(ctx, CX - 26, s.headY + 4, 52, 12, 6);
 
+    ctx.restore();
     // ArUco marker (DICT_4X4_50, id 0) taped to the front of the bike.
     drawMarker(ctx, CX, 372, MARKER_PX);
   }

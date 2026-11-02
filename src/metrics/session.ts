@@ -12,6 +12,10 @@ export interface SessionRow {
   delta: number | null;
   /** null = paused (out of frame, recording a target, no target). */
   zone: Zone | null;
+  /** Movement vs the target, camera px (convert with the record's scale): head up, sideways (+ = rider's right), width. */
+  upPx?: number | null;
+  sidePx?: number | null;
+  widthPx?: number | null;
 }
 
 export interface SessionRecord {
@@ -30,6 +34,7 @@ export interface SessionSample {
   metersPerPixel: number | null;
   delta: number | null;
   zone: Zone | null;
+  shape?: { upPx: number; sideRightPx: number | null; widthPx: number } | null;
 }
 
 /** Keeps one row per second: the latest sample seen in each second. */
@@ -67,6 +72,9 @@ export class SessionRecorder {
       areaM2: s.metersPerPixel !== null ? s.areaPx * s.metersPerPixel * s.metersPerPixel : null,
       delta: s.delta,
       zone: s.zone,
+      upPx: s.shape ? Math.round(s.shape.upPx * 10) / 10 : null,
+      sidePx: s.shape?.sideRightPx == null ? null : Math.round(s.shape.sideRightPx * 10) / 10,
+      widthPx: s.shape ? Math.round(s.shape.widthPx * 10) / 10 : null,
     };
     const last = this.rows[this.rows.length - 1];
     if (last && last.t === t) this.rows[this.rows.length - 1] = row;
@@ -113,6 +121,8 @@ export interface SessionAnalysis {
   spread: number | null;
   /** 0–100: green counts full, yellow half, red nothing. */
   score: number | null;
+  /** Per direction (camera px): mean offset vs the target and its drift per 10 min (≥ 5 min). */
+  movement: Record<'up' | 'side' | 'width', { mean: number | null; driftPer10Min: number | null }>;
 }
 
 /** Drift is only meaningful over a real stretch of riding. */
@@ -166,6 +176,14 @@ export function analyzeSession(rows: readonly SessionRow[]): SessionAnalysis {
   const minuteMean = mean(minutes);
   const spread = minutes.length >= 2 ? Math.sqrt(mean(minutes.map((m) => (m - minuteMean!) ** 2))!) : null;
   const long = n >= 1200;
+  const direction = (pick: (r: SessionRow) => number | null | undefined) => {
+    const pts = active.flatMap((r, i) => {
+      const v = pick(r);
+      return v === null || v === undefined ? [] : [[i, v] as const];
+    });
+    const s = pts.length >= MIN_DRIFT_S ? slope(pts.map((p) => p[0]), pts.map((p) => p[1])) : null;
+    return { mean: mean(pts.map((p) => p[1])), driftPer10Min: s === null ? null : s * 600 };
+  };
   return {
     activeS: n,
     green: n ? count('green') / n : 0,
@@ -180,16 +198,26 @@ export function analyzeSession(rows: readonly SessionRow[]): SessionAnalysis {
     last10: long ? mean(ds.slice(n - 600)) : null,
     spread,
     score: n ? Math.round((100 * (count('green') + 0.5 * count('yellow'))) / n) : null,
+    movement: { up: direction((r) => r.upPx), side: direction((r) => r.sidePx), width: direction((r) => r.widthPx) },
   };
 }
 
 /** CSV with a header row; empty cells for missing values. */
 export function sessionToCsv(s: SessionRecord): string {
   const cell = (v: number | string | null) => (v === null ? '' : String(v));
-  const lines = ['t_s,area_px,area_m2,delta_pct,zone'];
+  const lines = ['t_s,area_px,area_m2,delta_pct,zone,up_px,side_right_px,width_px'];
   for (const r of s.rows) {
     lines.push(
-      [r.t, r.areaPx, r.areaM2 === null ? null : r.areaM2.toFixed(4), r.delta === null ? null : (r.delta * 100).toFixed(2), r.zone ?? 'paused']
+      [
+        r.t,
+        r.areaPx,
+        r.areaM2 === null ? null : r.areaM2.toFixed(4),
+        r.delta === null ? null : (r.delta * 100).toFixed(2),
+        r.zone ?? 'paused',
+        r.upPx ?? null,
+        r.sidePx ?? null,
+        r.widthPx ?? null,
+      ]
         .map(cell)
         .join(','),
     );

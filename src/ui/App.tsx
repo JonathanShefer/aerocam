@@ -409,6 +409,7 @@ export function App() {
       metersPerPixel: vision.metersPerPixel,
       delta: vision.training.delta?.delta ?? null,
       zone: vision.training.zone,
+      shape: vision.training.shape,
     });
   }, [recorder, vision]);
   const startSession = () => {
@@ -502,7 +503,7 @@ export function App() {
               onGesture={onGesture}
             />
           )}
-          {activeTarget && vision && <TrainingHud reading={vision.training} strip={vision.strip} targetName={activeTarget.name} physics={settings.physics} metersPerPixel={vision.metersPerPixel} />}
+          {activeTarget && vision && <TrainingHud reading={vision.training} strip={vision.strip} targetName={activeTarget.name} metersPerPixel={vision.metersPerPixel} />}
           {gesture?.status === 'holding' && (
             <div className="countdown gesture-hold">
               <span className="countdown-number">✋✋</span>
@@ -621,7 +622,7 @@ export function App() {
             onClose={() => setHistoryOpen(false)}
           />
         )}
-        {compareOpen && <CompareView positions={positions} mirror={settings.mirror} physics={settings.physics} onClose={() => setCompareOpen(false)} />}
+        {compareOpen && <CompareView positions={positions} mirror={settings.mirror} onClose={() => setCompareOpen(false)} />}
         {settingsOpen && (
           <SettingsDrawer
             settings={settings}

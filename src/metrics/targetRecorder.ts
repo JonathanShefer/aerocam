@@ -43,6 +43,8 @@ export interface UpperBody {
   headHeightPx: number;
   /** Widest extent above the split line, camera px. */
   widthPx: number;
+  /** Centre of the upper body, camera x (raw image, not mirrored); null for older positions. */
+  centerXPx: number | null;
 }
 
 export interface FrameSample {
@@ -81,6 +83,7 @@ export class TargetRecorder {
   private upperAreasM2: number[] = [];
   private headHeights: number[] = [];
   private widths: number[] = [];
+  private centers: number[] = [];
 
   constructor(private readonly durationMs = TARGET_RECORD_MS) {}
 
@@ -102,6 +105,7 @@ export class TargetRecorder {
     this.upperAreasM2 = [];
     this.headHeights = [];
     this.widths = [];
+    this.centers = [];
   }
 
   cancel(): void {
@@ -171,6 +175,7 @@ export class TargetRecorder {
     if (s.metersPerPixel !== null) this.upperAreasM2.push(px * s.metersPerPixel * s.metersPerPixel);
     this.headHeights.push((split - shape.headTopRow) * sy);
     this.widths.push(shape.upperWidthPx * sx);
+    if (shape.centerX !== null) this.centers.push(shape.centerX * sx);
   }
 
   private fail(reason: string): void {
@@ -213,6 +218,7 @@ export class TargetRecorder {
               areaM2: this.upperAreasM2.length >= frames / 2 ? median(this.upperAreasM2) : null,
               headHeightPx: median(this.headHeights),
               widthPx: median(this.widths),
+              centerXPx: this.centers.length ? median(this.centers) : null,
             }
           : null,
     };

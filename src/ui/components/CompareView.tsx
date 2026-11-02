@@ -1,7 +1,4 @@
 import { useEffect, useRef, useState } from 'react';
-import { formatDuration } from '../../metrics/holdTracker';
-import { timeSavedS } from '../../physics/power';
-import type { PhysicsSettings } from '../../settings/settings';
 import { comparePositions, type SavedPosition } from '../../storage/positions';
 import { formatArea, useObjectUrl } from './TargetSection';
 
@@ -11,15 +8,12 @@ export const COMPARE_MAX = 10;
 interface Props {
   positions: readonly SavedPosition[];
   mirror: boolean;
-  physics: PhysicsSettings;
   onClose: () => void;
 }
 
-/** Race distances for the time projection, km. */
-const RACE_KM = [40, 90, 180] as const;
 
 /** Saved positions sorted by area, plus a side-by-side before / after of any two. */
-export function CompareView({ positions, mirror, physics, onClose }: Props) {
+export function CompareView({ positions, mirror, onClose }: Props) {
   // The 10 most recent positions.
   const recent = positions.slice(-COMPARE_MAX);
   const { basis, rows } = comparePositions(recent);
@@ -48,16 +42,6 @@ export function CompareView({ positions, mirror, physics, onClose }: Props) {
           <p className={`compare-change ${change < 0 ? 'tone-good' : change > 0 ? 'tone-bad' : ''}`}>
             After vs before: {change > 0 ? '+' : ''}
             {(change * 100).toFixed(1)}% frontal area
-          </p>
-        )}
-        {change !== null && change !== 0 && (
-          <p className="hint">
-            Race time at {physics.refPowerW} W, flat, if Before has CdA {physics.cdaRef} m² (estimate):{' '}
-            {RACE_KM.map((km) => {
-              const model = { rho: physics.rho, massKg: physics.massKg, crr: physics.crr };
-              const s = timeSavedS(km * 1000, physics.refPowerW, physics.cdaRef, physics.cdaRef * (1 + change), model);
-              return `${km} km ${s >= 0 ? '−' : '+'}${formatDuration(Math.abs(s) * 1000)}`;
-            }).join(' · ')}
           </p>
         )}
 

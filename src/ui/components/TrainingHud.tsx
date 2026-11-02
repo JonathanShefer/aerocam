@@ -1,74 +1,84 @@
 import { useEffect, useRef } from 'react';
 import { formatDuration, STRIP_MS, STRIP_STEP_MS, type StripCell } from '../../metrics/holdTracker';
 import type { TrainingReading } from '../../metrics/training';
-import { kmhToMs, msToKmh, powerAt, speedAt } from '../../physics/power';
-import type { PhysicsSettings } from '../../settings/settings';
 import { ZONE_CSS } from '../zoneColor';
 
 interface Props {
   reading: TrainingReading;
   strip: readonly StripCell[];
   targetName: string;
-  physics: PhysicsSettings;
-  /** Scale, to show head and width changes in cm; px when not calibrated. */
+  /** Scale, to show movement in cm; px when not calibrated. */
   metersPerPixel: number | null;
-}
-
-/** "+1.5 cm" (or px when not calibrated), sign always shown. */
-function lengthText(px: number, mpp: number | null): string {
-  // Round first, so a tiny change never shows as "−0.0".
-  const value = mpp === null ? Math.round(px) : Math.round(px * mpp * 1000) / 10;
-  const sign = value > 0 ? '+' : value < 0 ? '−' : '±';
-  return mpp === null ? `${sign}${Math.abs(value)} px` : `${sign}${Math.abs(value).toFixed(1)} cm`;
-}
-
-/** Estimated cost of the current position vs the target: speed at the reference power, watts at the reference speed. */
-export function positionCost(delta: number, p: PhysicsSettings): { speedKmh: number; watts: number } {
-  const model = { rho: p.rho, massKg: p.massKg, crr: p.crr };
-  const cdaNow = p.cdaRef * (1 + delta);
-  const v = kmhToMs(p.refSpeedKmh);
-  return {
-    speedKmh: msToKmh(speedAt(p.refPowerW, cdaNow, model) - speedAt(p.refPowerW, p.cdaRef, model)),
-    watts: powerAt(v, cdaNow, model) - powerAt(v, p.cdaRef, model),
-  };
 }
 
 const PAUSED_CSS = 'rgba(148, 163, 184, 0.35)';
 
-/** Over the video while a target is active: stats bar on top, 5-minute zone strip at the bottom. */
-export function TrainingHud({ reading, strip, targetName, physics, metersPerPixel }: Props) {
-  const { delta, zone, hold } = reading;
-  // Paused (out of frame) shows no delta: "-100%" would only confuse.
-  const pct = delta && zone !== null ? delta.delta * 100 : null;
-  // Round first so a tiny negative never shows as "-0.0%".
-  const shown = pct === null ? null : Math.round(pct * 10) / 10 || 0;
-  const deltaText = shown === null ? '–' : `${shown > 0 ? '+' : ''}${shown.toFixed(1)}%`;
-  const zoneClass = zone ? `zone-${zone}` : 'zone-paused';
-  const cost = shown === null ? null : positionCost(shown / 100, physics);
-  const speedText = cost === null ? '–' : `${cost.speedKmh >= 0 ? '+' : '−'}${Math.abs(cost.speedKmh).toFixed(1)} km/h`;
-  const wattsText =
-    cost === null
-      ? `at ${physics.refPowerW} W`
-      : `${Math.abs(cost.watts) < 0.5 ? '±' : cost.watts > 0 ? '+' : '−'}${Math.abs(cost.watts).toFixed(0)} W at ${physics.refSpeedKmh} km/h`;
+/** "+3.4%"; rounded first so a tiny negative never shows as "-0.0%". */
+function percentText(delta: number | null): string {
+  if (delta === null) return '–';
+  const v = Math.round(delta * 1000) / 10 || 0;
+  return `${v > 0 ? '+' : ''}${v.toFixed(1)}%`;
+}
+
+/** A length in cm (or px when not calibrated), rounded before the sign is chosen. */
+function cm(px: number, mpp: number | null): { value: number; text: string } {
+  const value = mpp === null ? Math.round(px) : Math.round(px * mpp * 1000) / 10;
+  const abs = Math.abs(value);
+  return { value, text: mpp === null ? `${abs} px` : `${abs.toFixed(1)} cm` };
+}
+
+function signed(px: number, mpp: number | null): string {
+  const { value, text } = cm(px, mpp);
+  return `${value > 0 ? '+' : value < 0 ? '−' : '±'}${text}`;
+}
+
+/** Sideways: which way, in the rider's own left / right. */
+function sideways(px: number | null, mpp: number | null): string {
+  if (px === null) return '–';
+  const { value, text } = cm(px, mpp);
+  if (value === 0) return 'centred';
+  return `${text} ${value > 0 ? 'right' : 'left'}`;
+}
+
+/**
+ * Over the video while a target is active: how far you are from your most compact position,
+ * and in which direction. Five-minute zone strip at the bottom.
+ */
+export function TrainingHud({ reading, strip, targetName, metersPerPixel }: Props) {
+  const { delta, zone, hold, shape } = reading;
+  const live = zone !== null;
+  const zoneClass = live ? `zone-${zone}` : 'zone-paused';
 
   return (
     <>
       <div className="hud-top">
         <div className="hud-bar">
-          {/* Sensors arrive in phase 8. */}
-          <HudStat label="Power" value="–" unit="W" />
-          <HudStat label="Speed" value="–" unit="km/h" />
-          <HudStat label="HR" value="–" unit="bpm" />
-          <HudStat label="W/kg" value="–" />
-          <HudStat label="Distance" value="–" unit="km" />
+          <HudStat
+            label={`Position vs ${targetName}${reading.basis === 'upper' ? ' · upper body' : ''}`}
+            value={live ? percentText(delta?.delta ?? null) : '–'}
+            className={zoneClass}
+            big
+          />
+          <HudStat
+            label="Frontal area → CdA"
+            value={live ? percentText(reading.wholeDelta) : '–'}
+            title="Whole silhouette vs the target. CdA changes by about the same % (Cd assumed unchanged)."
+          />
           <span className="hud-sep" />
-          <HudStat label={`vs ${targetName}${reading.basis === 'upper' ? ' · upper body' : ''}`} value={deltaText} className={zoneClass} />
-          {reading.shape && zone !== null && (
+          {shape && live ? (
             <>
-              <HudStat label="Head" value={lengthText(reading.shape.headPx, metersPerPixel)} />
-              <HudStat label="Width" value={lengthText(reading.shape.widthPx, metersPerPixel)} />
+              <HudStat label="Head" value={signed(shape.upPx, metersPerPixel)} title="Top of the head vs the bars line, compared with the target" />
+              <HudStat
+                label="Sideways"
+                value={sideways(shape.sideRightPx, metersPerPixel)}
+                title="Centre of the upper body, your own left / right; camera moves are cancelled by the marker"
+              />
+              <HudStat label="Width" value={signed(shape.widthPx, metersPerPixel)} title="Widest point above the bars: shoulders or elbows" />
             </>
+          ) : (
+            <HudStat label="Direction" value="–" title="Record a new target to see head, sideways and width" />
           )}
+          <span className="hud-sep" />
           <HudStat
             label="Time in green"
             value={formatDuration(hold.greenMs)}
@@ -76,16 +86,8 @@ export function TrainingHud({ reading, strip, targetName, physics, metersPerPixe
           />
           <HudStat label="Streak · best" value={formatDuration(hold.currentGreenStreakMs)} unit={formatDuration(hold.bestGreenStreakMs)} />
         </div>
-        <div
-          className={`hud-badge ${zoneClass}`}
-          title={`Estimate vs ${targetName}: speed at ${physics.refPowerW} W, watts at ${physics.refSpeedKmh} km/h (CdA ${physics.cdaRef} m² assumed for the target)`}
-        >
-          <span className="hud-label">vs target · est.</span>
-          <span className="hud-badge-value hud-value">{speedText}</span>
-          <span className="hud-unit">{wattsText}</span>
-        </div>
       </div>
-      {zone === null && <div className="hud-paused">Paused — get back on the bike in view</div>}
+      {!live && <div className="hud-paused">Paused — get back on the bike in view</div>}
       {delta?.basis === 'px' && (
         <div className="hud-note">Comparing pixels (not calibrated) — keep the camera exactly where it was</div>
       )}
@@ -94,9 +96,18 @@ export function TrainingHud({ reading, strip, targetName, physics, metersPerPixe
   );
 }
 
-function HudStat({ label, value, unit, className }: { label: string; value: string; unit?: string; className?: string }) {
+interface StatProps {
+  label: string;
+  value: string;
+  unit?: string;
+  className?: string;
+  title?: string;
+  big?: boolean;
+}
+
+function HudStat({ label, value, unit, className, title, big }: StatProps) {
   return (
-    <div className={`hud-stat ${className ?? ''}`}>
+    <div className={`hud-stat ${className ?? ''}${big ? ' hud-big' : ''}`} title={title}>
       <span className="hud-label">{label}</span>
       <span className="hud-value">
         {value}

@@ -9,6 +9,15 @@ const signedPct = (x: number | null) => (x === null ? '–' : `${x > 0 ? '+' : '
 const dateLabel = (ms: number) =>
   new Date(ms).toLocaleString(undefined, { day: 'numeric', month: 'short', hour: '2-digit', minute: '2-digit' });
 
+/** "1.2 cm higher · +0.4 cm / 10 min" from camera px and the session's scale. */
+function move(m: { mean: number | null; driftPer10Min: number | null }, mpp: number | null, plus: string, minus: string): string {
+  if (m.mean === null) return '–';
+  const len = (px: number) => (mpp === null ? `${Math.abs(px).toFixed(0)} px` : `${(Math.abs(px) * mpp * 100).toFixed(1)} cm`);
+  const where = Math.abs(m.mean) < 0.5 ? 'on target' : `${len(m.mean)} ${m.mean > 0 ? plus : minus}`;
+  const drift = m.driftPer10Min === null ? '' : ` · ${m.driftPer10Min >= 0 ? '+' : '−'}${len(m.driftPer10Min)}`;
+  return where + drift;
+}
+
 interface SectionProps {
   running: boolean;
   elapsedS: number;
@@ -111,6 +120,9 @@ export function SessionSummary({ session, onClose }: { session: SessionRecord; o
     ['Fatigue drift', a.driftPer10Min === null ? 'needs 5 min' : `${signedPct(a.driftPer10Min)} per 10 min`],
     ['First 10 / last 10 min', a.first10 === null ? 'needs 20 min' : `${signedPct(a.first10)} / ${signedPct(a.last10)}`],
     ['Minute-to-minute spread', a.spread === null ? '–' : `±${(a.spread * 100).toFixed(1)}%`],
+    ['Head (mean · drift / 10 min)', move(a.movement.up, session.metersPerPixel, 'higher', 'lower')],
+    ['Sideways (mean · drift / 10 min)', move(a.movement.side, session.metersPerPixel, 'to your right', 'to your left')],
+    ['Width (mean · drift / 10 min)', move(a.movement.width, session.metersPerPixel, 'wider', 'narrower')],
   ];
   return (
     <div className="compare-backdrop" role="dialog" aria-label="Session summary">

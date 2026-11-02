@@ -307,7 +307,7 @@ describe('upper-body basis', () => {
     maskWidth: w,
     maskHeight: w,
     markerCenter: null,
-    upper: { splitRow: 50, areaPx: 1300 * 100, areaM2: null, headHeightPx: 400, widthPx: 400 },
+    upper: { splitRow: 50, areaPx: 1300 * 100, areaM2: null, headHeightPx: 400, widthPx: 400, centerXPx: 495 },
   };
   const frame = (t: number, m: Uint8Array, px: number): TrainingFrame => ({
     t,
@@ -332,7 +332,29 @@ describe('upper-body basis', () => {
     expect(r.basis).toBe('upper');
     expect(r.delta?.delta).toBeCloseTo(50 / 1300, 6);
     expect(r.zone).toBe('yellow');
-    expect(r.shape).toEqual({ headPx: 50, widthPx: 0 });
+    expect(r.shape?.upPx).toBe(50);
+    expect(r.shape?.widthPx).toBe(0);
+    expect(r.shape?.sideRightPx).toBeCloseTo(0, 6);
+    expect(r.wholeDelta).toBeCloseTo((2150 - 2100) / 2100, 6);
+  });
+
+  it('a sideways shift towards the image right is the rider moving to their left', () => {
+    const c = new TrainingController(T);
+    c.setTarget(target);
+    const m = emptyMask(w, w);
+    fillRect(m, w, 48, 10, 58, 20);
+    fillRect(m, w, 33, 20, 73, 50); // everything 3 columns right = 30 camera px
+    expect(c.update(frame(0, m, 2100 * 100)).shape?.sideRightPx).toBeCloseTo(-30, 6);
+  });
+
+  it('a camera bump that moves the bike too is not counted as rider movement', () => {
+    const c = new TrainingController(T);
+    c.setTarget({ ...target, markerCenter: { x: 500, y: 600 } });
+    const m = emptyMask(w, w);
+    fillRect(m, w, 48, 10, 58, 20);
+    fillRect(m, w, 33, 20, 73, 50);
+    const f = { ...frame(0, m, 2100 * 100), markerCenter: { x: 530, y: 600 } };
+    expect(c.update(f).shape?.sideRightPx).toBeCloseTo(0, 6);
   });
 
   it('falls back to the whole silhouette when set to whole or the target has no upper data', () => {

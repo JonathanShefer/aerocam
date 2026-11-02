@@ -1273,3 +1273,7 @@ video.stage-layer {
   font-size: 18px;
   font-weight: 700;
 }
+
+.hud-big .hud-value {
+  font-size: 34px;
+}

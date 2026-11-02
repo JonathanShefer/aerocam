@@ -54,6 +54,15 @@ describe('analyzeSession', () => {
     expect(analyzeSession(rows(['green', 0.01, 120])).driftPer10Min).toBeNull(); // under 5 min
   });
 
+  it('drift per direction: head creeping up 2 px per minute', () => {
+    const r: SessionRow[] = Array.from({ length: 600 }, (_, i) => ({ t: i, areaPx: 1, areaM2: null, delta: 0, zone: 'green', upPx: (i / 60) * 2, sidePx: -3, widthPx: null }));
+    const a = analyzeSession(r);
+    expect(a.movement.up.driftPer10Min).toBeCloseTo(20, 6);
+    expect(a.movement.side.mean).toBeCloseTo(-3, 10);
+    expect(a.movement.side.driftPer10Min).toBeCloseTo(0, 10);
+    expect(a.movement.width).toEqual({ mean: null, driftPer10Min: null });
+  });
+
   it('slope of a straight line', () => {
     expect(slope([0, 1, 2, 3], [1, 3, 5, 7])).toBeCloseTo(2, 10);
     expect(slope([1], [1])).toBeNull();
@@ -74,6 +83,6 @@ describe('sessionToCsv', () => {
         { t: 1, areaPx: 0, areaM2: null, delta: null, zone: null },
       ],
     });
-    expect(csv).toBe('t_s,area_px,area_m2,delta_pct,zone\n0,100,0.4000,1.23,green\n1,0,,,paused\n');
+    expect(csv).toBe('t_s,area_px,area_m2,delta_pct,zone,up_px,side_right_px,width_px\n0,100,0.4000,1.23,green,,,\n1,0,,,paused,,,\n');
   });
 });

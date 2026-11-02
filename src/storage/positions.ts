@@ -71,6 +71,7 @@ export function parsePosition(v: unknown): SavedPosition | null {
         areaM2: typeof um === 'number' ? um : null,
         headHeightPx: headHeightPx as number,
         widthPx: widthPx as number,
+        centerXPx: typeof up['centerXPx'] === 'number' ? up['centerXPx'] : null,
       };
     }
   }

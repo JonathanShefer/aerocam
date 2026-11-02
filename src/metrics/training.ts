@@ -36,8 +36,13 @@ export interface TrainingReading {
   excessPx: number;
   /** What the delta was measured on (upper body falls back to whole when unavailable). */
   basis: ZoneBasis;
-  /** Head height and upper width vs the target, camera px (positive = higher / wider). */
-  shape: { headPx: number; widthPx: number } | null;
+  /**
+   * Where the upper body moved vs the target, camera px: up (head top), sideways (centre, + = towards
+   * the rider's right; camera moves cancelled by the marker) and width. null without upper-body data.
+   */
+  shape: { upPx: number; sideRightPx: number | null; widthPx: number } | null;
+  /** Change of the whole silhouette vs the target: what CdA scales with (Cd assumed constant). */
+  wholeDelta: number | null;
 }
 
 /**
@@ -59,10 +64,12 @@ export class TrainingController {
     excessPx: 0,
     basis: 'whole',
     shape: null,
+    wholeDelta: null,
   };
   private readonly upperArea: RollingMedian;
   private readonly headHeight: RollingMedian;
   private readonly upperWidth: RollingMedian;
+  private readonly centerX: RollingMedian;
   private zoneBasis: ZoneBasis = 'upper';
   private lastSplit: number | null = null;
 
@@ -73,10 +80,11 @@ export class TrainingController {
     this.upperArea = new RollingMedian(smoothingMs);
     this.headHeight = new RollingMedian(smoothingMs);
     this.upperWidth = new RollingMedian(smoothingMs);
+    this.centerX = new RollingMedian(smoothingMs);
   }
 
   setSmoothing(ms: number): void {
-    for (const m of [this.upperArea, this.headHeight, this.upperWidth]) m.setWindow(ms);
+    for (const m of [this.upperArea, this.headHeight, this.upperWidth, this.centerX]) m.setWindow(ms);
   }
 
   setZoneBasis(basis: ZoneBasis): void {
@@ -91,7 +99,7 @@ export class TrainingController {
   setTarget(target: TrainingTarget | null): void {
     this.target = target;
     this.hold.reset();
-    for (const m of [this.upperArea, this.headHeight, this.upperWidth]) m.reset();
+    for (const m of [this.upperArea, this.headHeight, this.upperWidth, this.centerX]) m.reset();
     if (target) {
       this.targetOutline = new Uint8Array(target.mask.length);
       maskOutline(target.mask, target.maskWidth, target.maskHeight, this.targetOutline);
@@ -135,7 +143,14 @@ export class TrainingController {
       wholeDelta = delta?.delta ?? null;
       const upper = this.measureUpper(f, target);
       if (upper && target.upper) {
-        shape = { headPx: upper.headPx - target.upper.headHeightPx, widthPx: upper.widthPx - target.upper.widthPx };
+        let sideRightPx: number | null = null;
+        if (upper.centerXPx !== null && target.upper.centerXPx !== null) {
+          // Subtract how far the marker (the bike) moved in the image, so only the rider's shift counts.
+          const bike = target.markerCenter && f.markerCenter ? f.markerCenter.x - target.markerCenter.x : 0;
+          // Camera faces the rider: image right (raw) is the rider's left.
+          sideRightPx = -(upper.centerXPx - target.upper.centerXPx - bike);
+        }
+        shape = { upPx: upper.headPx - target.upper.headHeightPx, sideRightPx, widthPx: upper.widthPx - target.upper.widthPx };
         if (this.zoneBasis === 'upper' && delta) {
           const upperTarget = { ...target, areaPx: target.upper.areaPx, areaM2: target.upper.areaM2 };
           const d = targetDelta(upper.areaPx, f.metersPerPixel, f.cameraWidth, f.cameraHeight, upperTarget);
@@ -150,7 +165,7 @@ export class TrainingController {
       excessPx = this.updateMasks(f, target);
     }
     this.hold.add(f.t, zone);
-    this.last = { delta, zone, hold: this.hold.summary(), recorder: this.recorder.state(), excessPx, basis, shape };
+    this.last = { delta, zone, hold: this.hold.summary(), recorder: this.recorder.state(), excessPx, basis, shape, wholeDelta };
     return this.last;
   }
 
@@ -178,7 +193,10 @@ export class TrainingController {
   }
 
   /** Smoothed upper-body area and outline, camera px; null without a split line or a silhouette. */
-  private measureUpper(f: TrainingFrame, target: TrainingTarget): { areaPx: number; headPx: number; widthPx: number } | null {
+  private measureUpper(
+    f: TrainingFrame,
+    target: TrainingTarget,
+  ): { areaPx: number; headPx: number; widthPx: number; centerXPx: number | null } | null {
     const split = f.splitRow ?? target.upper?.splitRow ?? null;
     this.lastSplit = split;
     if (split === null) return null;
@@ -190,6 +208,7 @@ export class TrainingController {
       areaPx: this.upperArea.add(f.t, s.upperPx * sx * sy),
       headPx: this.headHeight.add(f.t, (split - s.headTopRow) * sy),
       widthPx: this.upperWidth.add(f.t, s.upperWidthPx * sx),
+      centerXPx: s.centerX === null ? null : this.centerX.add(f.t, s.centerX * sx),
     };
   }
 

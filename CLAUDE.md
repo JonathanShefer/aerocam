@@ -389,3 +389,14 @@ line is the top edge of the ArUco marker (tape it at bar / stem height), else th
 same head lift reads about 2× larger — retune on the bike. Edge super-resolution / sub-pixel area were
 judged not worth it yet (the 3 s median already averages ~90 frames of edge noise); revisit after phase 9.
 
+## 7f. Main screen = deviation from the compact position (user decision 2026-11-02)
+
+The user cares about how far and which way they move from the most compact position, not km/h or
+watts. The HUD shows only: Position % (upper body, zone colour), "Frontal area → CdA" % (whole
+silhouette; CdA changes by the same % with Cd assumed constant), Head (cm up/down vs the bars line),
+Sideways (centre of the upper body, rider's own left/right, marker shift subtracted so a camera bump is
+not rider movement), Width (widest point above the bars), time in green, streaks. Sensor placeholders,
+the km/h badge and Compare's race times are gone; the watts model stays in code and Settings only.
+Sessions log up/side/width per second; the summary gives mean + drift per 10 min for each direction.
+Demo rider has a "Lean left" pose: reads "2.0 cm left" while the area stays green.
+
