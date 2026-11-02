@@ -18,8 +18,7 @@
   background: var(--bg);
 }
 
-/* Midnight Tech (default): Warm Tech Blue's blues, at night. */
-:root,
+/* Midnight Tech: Warm Tech Blue's blues, at night. */
 :root[data-theme='midnight'] {
   color-scheme: dark;
   --bg: #050914;
@@ -128,6 +127,8 @@
   --bad-ink: #b91c1c;
 }
 
+/* Indigo Dusk (default, the user's pick). */
+:root,
 :root[data-theme='indigo'] {
   color-scheme: dark;
   --bg: #0a0918;

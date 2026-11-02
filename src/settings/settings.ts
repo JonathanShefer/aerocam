@@ -119,7 +119,7 @@ export const DEFAULT_SETTINGS: Readonly<Settings> = Object.freeze({
   smoothingSeconds: 3,
   training: DEFAULT_TRAINING,
   activeTargetId: null,
-  theme: 'midnight',
+  theme: 'indigo',
 });
 
 /** Allowed range for the calibration / smoothing numbers. */
