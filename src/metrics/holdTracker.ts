@@ -1,0 +1,135 @@
+import type { Zone } from './zones';
+
+/** One strip cell per this interval. */
+export const STRIP_STEP_MS = 1000;
+/** Strip length: the last 5 minutes. */
+export const STRIP_MS = 5 * 60_000;
+/** A longer gap between updates (tab hidden, frame drop) counts as at most this. */
+export const MAX_STEP_MS = 250;
+
+/** null = paused (no target, rider out of frame). */
+export type StripCell = Zone | null;
+
+export interface HoldSummary {
+  /** Time counted (not paused), ms. */
+  activeMs: number;
+  greenMs: number;
+  yellowMs: number;
+  redMs: number;
+  /** greenMs / activeMs (0 when nothing counted). */
+  greenShare: number;
+  currentGreenStreakMs: number;
+  bestGreenStreakMs: number;
+  /** How long the position has been out of green right now (0 while green or paused). */
+  outOfGreenMs: number;
+  paused: boolean;
+}
+
+/**
+ * How well the tuck is held: time per zone, green streaks, and a per-second strip of the last
+ * 5 minutes. Pausing (rider out of frame) stops the clocks but keeps the green streak.
+ */
+export class HoldTracker {
+  private lastT: number | null = null;
+  private zoneMs = { green: 0, yellow: 0, red: 0 };
+  private streakMs = 0;
+  private bestStreakMs = 0;
+  private outMs = 0;
+  private paused = true;
+  private strip: StripCell[] = [];
+  private stripStart: number | null = null;
+  /** Time spent per zone in the strip cell being filled. */
+  private cellMs = { green: 0, yellow: 0, red: 0 };
+
+  reset(): void {
+    this.lastT = null;
+    this.zoneMs = { green: 0, yellow: 0, red: 0 };
+    this.streakMs = 0;
+    this.bestStreakMs = 0;
+    this.outMs = 0;
+    this.paused = true;
+    this.strip = [];
+    this.stripStart = null;
+    this.cellMs = { green: 0, yellow: 0, red: 0 };
+  }
+
+  /** Call once per processed frame with the current zone, or null when paused. */
+  add(t: number, zone: Zone | null): void {
+    const dt = this.lastT === null ? 0 : Math.min(MAX_STEP_MS, Math.max(0, t - this.lastT));
+    this.lastT = t;
+    this.paused = zone === null;
+    if (zone !== null && dt > 0) {
+      this.zoneMs[zone] += dt;
+      this.cellMs[zone] += dt;
+      if (zone === 'green') {
+        this.streakMs += dt;
+        this.bestStreakMs = Math.max(this.bestStreakMs, this.streakMs);
+        this.outMs = 0;
+      } else {
+        this.streakMs = 0;
+        this.outMs += dt;
+      }
+    } else if (zone === null) {
+      this.outMs = 0;
+    }
+    this.advanceStrip(t);
+  }
+
+  summary(): HoldSummary {
+    const { green, yellow, red } = this.zoneMs;
+    const activeMs = green + yellow + red;
+    return {
+      activeMs,
+      greenMs: green,
+      yellowMs: yellow,
+      redMs: red,
+      greenShare: activeMs > 0 ? green / activeMs : 0,
+      currentGreenStreakMs: this.streakMs,
+      bestGreenStreakMs: this.bestStreakMs,
+      outOfGreenMs: this.outMs,
+      paused: this.paused,
+    };
+  }
+
+  /** Finished strip cells, oldest first (at most 5 minutes). */
+  stripCells(): readonly StripCell[] {
+    return this.strip;
+  }
+
+  private advanceStrip(t: number): void {
+    if (this.stripStart === null) {
+      this.stripStart = t;
+      return;
+    }
+    while (t - this.stripStart >= STRIP_STEP_MS) {
+      this.strip.push(dominantZone(this.cellMs));
+      this.cellMs = { green: 0, yellow: 0, red: 0 };
+      this.stripStart += STRIP_STEP_MS;
+    }
+    const max = STRIP_MS / STRIP_STEP_MS;
+    if (this.strip.length > max) this.strip.splice(0, this.strip.length - max);
+  }
+}
+
+/** Zone with the most time in a cell; null when the whole cell was paused. Ties go to the worse zone. */
+export function dominantZone(ms: { green: number; yellow: number; red: number }): StripCell {
+  if (ms.green + ms.yellow + ms.red === 0) return null;
+  if (ms.red >= ms.yellow && ms.red >= ms.green) return 'red';
+  if (ms.yellow >= ms.green) return 'yellow';
+  return 'green';
+}
+
+/** A cue is due after `afterMs` out of green, then again every `afterMs` while still out. */
+export function cueDue(outOfGreenMs: number, msSinceLastCue: number, afterMs: number): boolean {
+  return outOfGreenMs >= afterMs && msSinceLastCue >= afterMs;
+}
+
+/** mm:ss (or h:mm:ss) for clocks and streaks. */
+export function formatDuration(ms: number): string {
+  const total = Math.max(0, Math.floor(ms / 1000));
+  const h = Math.floor(total / 3600);
+  const m = Math.floor((total % 3600) / 60);
+  const s = total % 60;
+  const ss = String(s).padStart(2, '0');
+  return h > 0 ? `${h}:${String(m).padStart(2, '0')}:${ss}` : `${m}:${ss}`;
+}

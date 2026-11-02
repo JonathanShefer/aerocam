@@ -8,6 +8,7 @@ import {
   saveSettings,
   SETTINGS_STORAGE_KEY,
   withTuning,
+  zoneThresholds,
 } from '../src/settings/settings';
 
 function memoryStore(): Pick<Storage, 'getItem' | 'setItem'> & { data: Map<string, string> } {
@@ -96,5 +97,23 @@ describe('settings', () => {
   it('works with no storage at all', () => {
     expect(loadSettings(null)).toEqual(DEFAULT_SETTINGS);
     expect(() => saveSettings(DEFAULT_SETTINGS, null)).not.toThrow();
+  });
+
+  it('parses training settings: zones, cues, active target', () => {
+    const s = parseSettings(
+      JSON.stringify({ activeTargetId: 'pos-1', training: { yellowAbovePct: 3, redAbovePct: 8, cueVoice: true, fillOpacity: 5 } }),
+    );
+    expect(s.activeTargetId).toBe('pos-1');
+    expect(s.training.yellowAbovePct).toBe(3);
+    expect(s.training.redAbovePct).toBe(8);
+    expect(s.training.cueVoice).toBe(true);
+    expect(s.training.fillOpacity).toBe(0.6);
+    expect(zoneThresholds(s.training)).toEqual({ yellowAbove: 0.03, redAbove: 0.08 });
+  });
+
+  it('resets zone limits when red does not start above yellow', () => {
+    const s = parseSettings(JSON.stringify({ training: { yellowAbovePct: 6, redAbovePct: 4 } }));
+    expect(s.training.yellowAbovePct).toBe(2);
+    expect(s.training.redAbovePct).toBe(5);
   });
 });

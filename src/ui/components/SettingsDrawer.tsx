@@ -1,7 +1,16 @@
 import { useEffect, useState, type ReactNode } from 'react';
 import type { CameraDevice } from '../../camera/devices';
 import { IDEAL_FPS, IDEAL_HEIGHT, IDEAL_WIDTH } from '../../camera/openCamera';
-import { MASK_VIEWS, MEASUREMENT_RANGES, SEGMENTATION_RANGES, type MaskView, type SegmentationSettings, type Settings } from '../../settings/settings';
+import {
+  MASK_VIEWS,
+  MEASUREMENT_RANGES,
+  SEGMENTATION_RANGES,
+  TRAINING_RANGES,
+  type MaskView,
+  type SegmentationSettings,
+  type Settings,
+  type TrainingSettings,
+} from '../../settings/settings';
 import type { StageStats } from './CameraStage';
 
 export type SegmenterStatus = 'loading' | 'ready' | 'failed';
@@ -48,6 +57,8 @@ export function SettingsDrawer(props: Props) {
   const seg = settings.segmentation;
   // Moving a detection slider means the rider is tuning by hand: auto-tune off.
   const setManual = (patch: Partial<SegmentationSettings>) => onChange({ segmentation: { ...seg, ...patch, autoTune: false } });
+  const setTraining = (patch: Partial<TrainingSettings>) => onChange({ training: { ...settings.training, ...patch } });
+  const tr = settings.training;
   const vision = stats?.vision ?? null;
   const hasSize = stats !== null && stats.width > 0;
 
@@ -105,6 +116,35 @@ export function SettingsDrawer(props: Props) {
             <span className="swatch sw-both" /> both
           </p>
         )}
+      </Section>
+
+      <Section title="Training">
+        <p className="hint">Green up to +{tr.yellowAbovePct}% vs the target, yellow up to +{tr.redAbovePct}%, red above.</p>
+        <Slider
+          label="Yellow above (%)"
+          value={tr.yellowAbovePct}
+          range={TRAINING_RANGES.yellowAbovePct}
+          decimals={1}
+          onChange={(v) => setTraining({ yellowAbovePct: v, redAbovePct: Math.max(tr.redAbovePct, v + 0.5) })}
+        />
+        <Slider
+          label="Red above (%)"
+          value={tr.redAbovePct}
+          range={TRAINING_RANGES.redAbovePct}
+          decimals={1}
+          onChange={(v) => setTraining({ redAbovePct: v, yellowAbovePct: Math.min(tr.yellowAbovePct, v - 0.5) })}
+        />
+        <Slider label="Fill opacity" value={tr.fillOpacity} range={TRAINING_RANGES.fillOpacity} onChange={(v) => setTraining({ fillOpacity: v })} />
+        <Check label="Show why (red where you stick out)" checked={tr.showWhy} onChange={(v) => setTraining({ showWhy: v })} />
+        <Check label="Target outline" checked={tr.showTargetOutline} onChange={(v) => setTraining({ showTargetOutline: v })} />
+        <Check label="Beep when out of green" checked={tr.cueSound} onChange={(v) => setTraining({ cueSound: v })} />
+        <Check label="Voice cue (on-device voice)" checked={tr.cueVoice} onChange={(v) => setTraining({ cueVoice: v })} />
+        <Slider
+          label="Cue after (s out of green)"
+          value={tr.cueAfterSeconds}
+          range={TRAINING_RANGES.cueAfterSeconds}
+          onChange={(v) => setTraining({ cueAfterSeconds: v })}
+        />
       </Section>
 
       <Section title="Detection">
@@ -215,7 +255,8 @@ export function SettingsDrawer(props: Props) {
         </ul>
         <p className="keys">
           <kbd>F</kbd> full screen <kbd>G</kbd> guides <kbd>M</kbd> mirror <kbd>B</kbd> background <kbd>R</kbd> area{' '}
-          <kbd>V</kbd> mask view <kbd>Esc</kbd> close
+          <kbd>V</kbd> mask view <kbd>T</kbd> record target{' '}
+          <kbd>Esc</kbd> close
         </p>
       </Section>
     </aside>

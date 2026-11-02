@@ -3,12 +3,19 @@ import { listCameras, pickDefaultCamera, type CameraDevice } from '../camera/dev
 import { ScreenWakeLock } from '../camera/wakeLock';
 import { markerPrintPage } from '../calibration/markerPrint';
 import { rulerMetersPerPixel } from '../calibration/scale';
-import { backToAuto, MASK_VIEWS, withTuning, type MaskView } from '../settings/settings';
+import type { RecordedTarget } from '../metrics/targetRecorder';
+import { TrainingController } from '../metrics/training';
+import { backToAuto, MASK_VIEWS, withTuning, zoneThresholds, type MaskView } from '../settings/settings';
+import { deletePosition, listPositions, positionFromRecording, savePosition, type SavedPosition } from '../storage/positions';
 import type { UV } from '../vision/roi';
 import { CameraProblemView } from './components/CameraProblemView';
 import { CameraStage, type StageStats } from './components/CameraStage';
 import { MainPanel, type RulerStep } from './components/MainPanel';
 import { SettingsDrawer, type SegmenterStatus } from './components/SettingsDrawer';
+import { CompareView } from './components/CompareView';
+import { TargetSection, type PendingTarget } from './components/TargetSection';
+import { TrainingHud } from './components/TrainingHud';
+import { useCues } from './useCues';
 import { useCamera } from './useCamera';
 import { useSettings } from './useSettings';
 import { PersonSegmenter } from '../vision/personSegmenter';
@@ -18,6 +25,8 @@ import { VisionPipeline } from '../vision/pipeline';
 const BACKGROUND_COUNTDOWN_S = 10;
 /** Seconds to get the ruler into the rider's plane before the frame freezes. */
 const RULER_COUNTDOWN_S = 5;
+/** Seconds to get into the aero position before the target is recorded. */
+const TARGET_COUNTDOWN_S = 5;
 
 function openMarkerPrintPage(sideCm: number): void {
   const url = URL.createObjectURL(new Blob([markerPrintPage(sideCm)], { type: 'text/html' }));
@@ -47,8 +56,69 @@ export function App() {
   const [calibrationEpoch, setCalibrationEpoch] = useState(0);
   const [ruler, setRuler] = useState<RulerStep | null>(null);
   const [rulerScale, setRulerScale] = useState<number | null>(null);
+  const [training] = useState(() => new TrainingController(zoneThresholds(settings.training)));
+  const [positions, setPositions] = useState<SavedPosition[]>([]);
+  const [positionsLoaded, setPositionsLoaded] = useState(false);
+  const [pendingTarget, setPendingTarget] = useState<PendingTarget | null>(null);
+  const [targetCountdown, setTargetCountdown] = useState<number | null>(null);
+  const [compareOpen, setCompareOpen] = useState(false);
   const settingsRef = useRef(settings);
   settingsRef.current = settings;
+
+  // Saved positions (IndexedDB, this browser only).
+  const reloadPositions = useCallback(() => {
+    return listPositions()
+      .then(setPositions)
+      .catch((err: unknown) => console.error('Could not read saved positions', err))
+      .finally(() => setPositionsLoaded(true));
+  }, []);
+  useEffect(() => void reloadPositions(), [reloadPositions]);
+
+  const activeTarget = positions.find((p) => p.id === settings.activeTargetId) ?? null;
+  // Keyed on the id: reloading the list (after saving another position) must not reset the clocks.
+  const activeTargetId = activeTarget?.id ?? null;
+  useEffect(() => training.setTarget(activeTarget), [training, activeTargetId]);
+  useEffect(() => training.setThresholds(zoneThresholds(settings.training)), [training, settings.training]);
+  // A target id whose position is gone (deleted elsewhere) is cleared once the list is loaded.
+  useEffect(() => {
+    if (positionsLoaded && settings.activeTargetId !== null && activeTarget === null) updateSettings({ activeTargetId: null });
+  }, [positionsLoaded, settings.activeTargetId, activeTarget, updateSettings]);
+
+  // Target countdown, then 15 s of recording in the training controller.
+  useEffect(() => {
+    if (targetCountdown === null) return;
+    if (targetCountdown === 0) {
+      training.startRecording();
+      setTargetCountdown(null);
+      return;
+    }
+    const t = window.setTimeout(() => setTargetCountdown(targetCountdown - 1), 1000);
+    return () => window.clearTimeout(t);
+  }, [targetCountdown, training]);
+
+  const startTargetRecording = useCallback(() => {
+    setPendingTarget(null);
+    setTargetCountdown((c) => c ?? TARGET_COUNTDOWN_S);
+  }, []);
+  const cancelTargetRecording = () => {
+    setTargetCountdown(null);
+    training.cancelRecording();
+  };
+  const onRecorded = useCallback((rec: RecordedTarget, snapshot: Blob | null) => setPendingTarget({ rec, snapshot }), []);
+  const saveTarget = (name: string) => {
+    if (!pendingTarget) return;
+    const position = positionFromRecording(pendingTarget.rec, name, pendingTarget.snapshot);
+    setPendingTarget(null);
+    savePosition(position)
+      .then(reloadPositions)
+      .then(() => updateSettings({ activeTargetId: position.id }))
+      .catch((err: unknown) => console.error('Could not save the position', err));
+  };
+  const removePosition = (id: string) => {
+    deletePosition(id)
+      .then(reloadPositions)
+      .catch((err: unknown) => console.error('Could not delete the position', err));
+  };
 
   // Load the MediaPipe person segmenter once (model and wasm are served locally).
   useEffect(() => {
@@ -183,6 +253,7 @@ export function App() {
       if (e.key === 'Escape') {
         setRoiEditing(false);
         setSettingsOpen(false);
+        setCompareOpen(false);
         setRuler(null);
         return;
       }
@@ -198,17 +269,23 @@ export function App() {
       else if (key === 'b') startBackgroundCountdown();
       else if (key === 'r') setRoiEditing((on) => !on);
       else if (key === 'v') updateSettings({ maskView: nextMaskView(s.maskView) });
+      else if (key === 't') startTargetRecording();
       else return;
       e.preventDefault();
     };
     window.addEventListener('keydown', onKey);
     return () => window.removeEventListener('keydown', onKey);
-  }, [updateSettings, startBackgroundCountdown]);
+  }, [updateSettings, startBackgroundCountdown, startTargetRecording]);
 
   const retry = () => {
     refreshCameras();
     setAttempt((n) => n + 1);
   };
+
+  const vision = status === 'live' ? (stats?.vision ?? null) : null;
+  const trainingReading = vision?.training ?? null;
+  useCues(trainingReading && trainingReading.zone !== null ? trainingReading.hold.outOfGreenMs : null, settings.training);
+  const nextName = `Aero ${positions.length + 1}`;
 
   const activeLabel = cameras.find((c) => c.deviceId === settings.cameraDeviceId)?.label ?? '';
 
@@ -256,7 +333,25 @@ export function App() {
               rulerPicking={ruler?.step === 'picking'}
               rulerPoints={ruler && ruler.step !== 'countdown' ? ruler.points : []}
               onRulerPoint={addRulerPoint}
+              rulerScale={rulerScale}
+              training={training}
+              fillOpacity={settings.training.fillOpacity}
+              showWhy={settings.training.showWhy}
+              showTargetOutline={settings.training.showTargetOutline}
+              onRecorded={onRecorded}
             />
+          )}
+          {activeTarget && vision && <TrainingHud reading={vision.training} strip={vision.strip} targetName={activeTarget.name} />}
+          {targetCountdown !== null && (
+            <div className="countdown" aria-live="assertive">
+              <span className="countdown-number">{targetCountdown}</span>
+              <span>Get into your best aero position and keep pedaling</span>
+            </div>
+          )}
+          {vision?.training.recorder.status === 'recording' && (
+            <div className="countdown">
+              <span>Recording target — hold it… {Math.round(vision.training.recorder.progress * 100)}%</span>
+            </div>
           )}
           {countdown !== null && (
             <div className="countdown" aria-live="assertive">
@@ -285,7 +380,26 @@ export function App() {
           {problem && <CameraProblemView problem={problem} onRetry={retry} />}
         </div>
         <MainPanel
-          vision={status === 'live' ? (stats?.vision ?? null) : null}
+          vision={vision}
+          target={
+            <TargetSection
+              positions={positions}
+              activeId={activeTarget?.id ?? null}
+              recorder={vision?.training.recorder ?? { status: 'idle' }}
+              countdown={targetCountdown}
+              pending={pendingTarget}
+              mirror={settings.mirror}
+              defaultName={nextName}
+              onRecord={startTargetRecording}
+              onCancelRecord={cancelTargetRecording}
+              onSave={saveTarget}
+              onDiscard={() => setPendingTarget(null)}
+              onSelect={(id) => updateSettings({ activeTargetId: id })}
+              onDelete={removePosition}
+              onCompare={() => setCompareOpen(true)}
+              onResetHold={() => training.resetHold()}
+            />
+          }
           countdown={countdown}
           autoTune={settings.segmentation.autoTune}
           personMaskAvailable={settings.segmentation.usePersonMask && segmenterStatus === 'ready'}
@@ -306,6 +420,7 @@ export function App() {
             setCalibrationEpoch((n) => n + 1);
           }}
         />
+        {compareOpen && <CompareView positions={positions} mirror={settings.mirror} onClose={() => setCompareOpen(false)} />}
         {settingsOpen && (
           <SettingsDrawer
             settings={settings}

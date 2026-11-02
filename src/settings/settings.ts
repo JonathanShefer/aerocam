@@ -26,6 +26,24 @@ export interface SegmentationSettings {
   personThreshold: number;
 }
 
+export interface TrainingSettings {
+  /** Delta vs. target (%) above which the silhouette turns yellow. */
+  yellowAbovePct: number;
+  /** Delta vs. target (%) above which it turns red. */
+  redAbovePct: number;
+  /** Opacity of the silhouette fill (0..1). */
+  fillOpacity: number;
+  /** Strong red on the pixels outside the target silhouette (head up, elbow out). */
+  showWhy: boolean;
+  /** Thin outline of the target silhouette. */
+  showTargetOutline: boolean;
+  /** Beep after N seconds out of green. */
+  cueSound: boolean;
+  /** Short spoken cue (on-device voice only). */
+  cueVoice: boolean;
+  cueAfterSeconds: number;
+}
+
 export interface Settings {
   /** Last chosen camera; null = pick the laptop camera automatically. */
   cameraDeviceId: string | null;
@@ -44,6 +62,9 @@ export interface Settings {
   markerSizeCm: number;
   /** Rolling-median window for the area (s). */
   smoothingSeconds: number;
+  training: TrainingSettings;
+  /** Saved position used as the target; null = none. */
+  activeTargetId: string | null;
 }
 
 export const DEFAULT_SEGMENTATION: Readonly<SegmentationSettings> = Object.freeze({
@@ -57,6 +78,17 @@ export const DEFAULT_SEGMENTATION: Readonly<SegmentationSettings> = Object.freez
   personThreshold: 0.5,
 });
 
+export const DEFAULT_TRAINING: Readonly<TrainingSettings> = Object.freeze({
+  yellowAbovePct: 2,
+  redAbovePct: 5,
+  fillOpacity: 0.6,
+  showWhy: true,
+  showTargetOutline: true,
+  cueSound: true,
+  cueVoice: false,
+  cueAfterSeconds: 5,
+});
+
 export const DEFAULT_SETTINGS: Readonly<Settings> = Object.freeze({
   cameraDeviceId: null,
   mirror: true,
@@ -67,6 +99,8 @@ export const DEFAULT_SETTINGS: Readonly<Settings> = Object.freeze({
   segmentation: DEFAULT_SEGMENTATION,
   markerSizeCm: 10,
   smoothingSeconds: 3,
+  training: DEFAULT_TRAINING,
+  activeTargetId: null,
 });
 
 /** Allowed range for the calibration / smoothing numbers. */
@@ -83,6 +117,14 @@ export const SEGMENTATION_RANGES = {
   cleanupRadius: { min: 0, max: 6, step: 1 },
   maxHoleFraction: { min: 0, max: 0.02, step: 0.001 },
   personThreshold: { min: 0.1, max: 0.9, step: 0.05 },
+} as const;
+
+/** Allowed range for each numeric training setting. */
+export const TRAINING_RANGES = {
+  yellowAbovePct: { min: 0.5, max: 10, step: 0.5 },
+  redAbovePct: { min: 1, max: 20, step: 0.5 },
+  fillOpacity: { min: 0.2, max: 0.9, step: 0.05 },
+  cueAfterSeconds: { min: 1, max: 30, step: 1 },
 } as const;
 
 export const SETTINGS_STORAGE_KEY = 'aerocam.settings.v1';
@@ -127,9 +169,38 @@ function parseSegmentation(value: unknown): SegmentationSettings {
   };
 }
 
+function parseTraining(value: unknown): TrainingSettings {
+  const t: TrainingSettings = { ...DEFAULT_TRAINING };
+  if (!isRecord(value)) return t;
+  for (const key of ['yellowAbovePct', 'redAbovePct', 'fillOpacity', 'cueAfterSeconds'] as const) {
+    const v = value[key];
+    const { min, max } = TRAINING_RANGES[key];
+    if (typeof v === 'number' && Number.isFinite(v) && v >= min && v <= max) t[key] = v;
+  }
+  for (const key of ['showWhy', 'showTargetOutline', 'cueSound', 'cueVoice'] as const) {
+    const v = value[key];
+    if (typeof v === 'boolean') t[key] = v;
+  }
+  // Red must start above yellow.
+  if (t.redAbovePct <= t.yellowAbovePct) {
+    t.yellowAbovePct = DEFAULT_TRAINING.yellowAbovePct;
+    t.redAbovePct = DEFAULT_TRAINING.redAbovePct;
+  }
+  return t;
+}
+
+/** Zone limits as fractions, for the classifier. */
+export function zoneThresholds(t: TrainingSettings): { yellowAbove: number; redAbove: number } {
+  return { yellowAbove: t.yellowAbovePct / 100, redAbove: t.redAbovePct / 100 };
+}
+
 /** Parse stored JSON; unknown, out-of-range or wrongly-typed fields fall back to defaults. */
 export function parseSettings(raw: string | null): Settings {
-  const settings: Settings = { ...DEFAULT_SETTINGS, segmentation: { ...DEFAULT_SEGMENTATION } };
+  const settings: Settings = {
+    ...DEFAULT_SETTINGS,
+    segmentation: { ...DEFAULT_SEGMENTATION },
+    training: { ...DEFAULT_TRAINING },
+  };
   if (raw === null) return settings;
   let parsed: unknown;
   try {
@@ -148,6 +219,9 @@ export function parseSettings(raw: string | null): Settings {
   if (typeof view === 'string' && (MASK_VIEWS as readonly string[]).includes(view)) settings.maskView = view as MaskView;
   settings.roi = parseRoi(parsed['roi']);
   settings.segmentation = parseSegmentation(parsed['segmentation']);
+  settings.training = parseTraining(parsed['training']);
+  const targetId = parsed['activeTargetId'];
+  if (typeof targetId === 'string' && targetId.length > 0) settings.activeTargetId = targetId;
   for (const key of ['markerSizeCm', 'smoothingSeconds'] as const) {
     const v = parsed[key];
     const { min, max } = MEASUREMENT_RANGES[key];

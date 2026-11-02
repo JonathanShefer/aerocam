@@ -1,0 +1,157 @@
+import type { Point, RecordedTarget } from '../metrics/targetRecorder';
+
+/** A saved target position. Stored only in this browser's IndexedDB. */
+export interface SavedPosition {
+  id: string;
+  name: string;
+  createdAt: number;
+  areaPx: number;
+  areaM2: number | null;
+  metersPerPixel: number | null;
+  cameraWidth: number;
+  cameraHeight: number;
+  mask: Uint8Array;
+  maskWidth: number;
+  maskHeight: number;
+  markerCenter: Point | null;
+  /** JPEG of the camera frame at the end of the recording (raw, not mirrored). */
+  snapshot: Blob | null;
+}
+
+export function positionFromRecording(rec: RecordedTarget, name: string, snapshot: Blob | null, now = Date.now()): SavedPosition {
+  return {
+    id: `pos-${now.toString(36)}-${Math.random().toString(36).slice(2, 8)}`,
+    name: name.trim() || 'Position',
+    createdAt: now,
+    areaPx: rec.areaPx,
+    areaM2: rec.areaM2,
+    metersPerPixel: rec.metersPerPixel,
+    cameraWidth: rec.cameraWidth,
+    cameraHeight: rec.cameraHeight,
+    mask: rec.mask,
+    maskWidth: rec.maskWidth,
+    maskHeight: rec.maskHeight,
+    markerCenter: rec.markerCenter,
+    snapshot,
+  };
+}
+
+function isRecord(v: unknown): v is Record<string, unknown> {
+  return typeof v === 'object' && v !== null && !Array.isArray(v);
+}
+
+const positive = (v: unknown): v is number => typeof v === 'number' && Number.isFinite(v) && v > 0;
+const positiveInt = (v: unknown): v is number => positive(v) && Number.isInteger(v);
+
+/** Validate a stored record; anything malformed is dropped rather than crashing the app. */
+export function parsePosition(v: unknown): SavedPosition | null {
+  if (!isRecord(v)) return null;
+  const { id, name, createdAt, areaPx, areaM2, metersPerPixel, cameraWidth, cameraHeight, mask, maskWidth, maskHeight, markerCenter, snapshot } = v;
+  if (typeof id !== 'string' || id === '' || typeof name !== 'string' || typeof createdAt !== 'number') return null;
+  if (!positive(areaPx) || !positiveInt(cameraWidth) || !positiveInt(cameraHeight)) return null;
+  if (!positiveInt(maskWidth) || !positiveInt(maskHeight)) return null;
+  if (!(mask instanceof Uint8Array) || mask.length !== maskWidth * maskHeight) return null;
+  if (areaM2 !== null && !positive(areaM2)) return null;
+  if (metersPerPixel !== null && !positive(metersPerPixel)) return null;
+  let center: Point | null = null;
+  if (isRecord(markerCenter) && typeof markerCenter['x'] === 'number' && typeof markerCenter['y'] === 'number') {
+    center = { x: markerCenter['x'], y: markerCenter['y'] };
+  }
+  const blob = typeof Blob !== 'undefined' && snapshot instanceof Blob ? snapshot : null;
+  return {
+    id,
+    name,
+    createdAt,
+    areaPx,
+    areaM2: areaM2 as number | null,
+    metersPerPixel: metersPerPixel as number | null,
+    cameraWidth,
+    cameraHeight,
+    mask,
+    maskWidth,
+    maskHeight,
+    markerCenter: center,
+    snapshot: blob,
+  };
+}
+
+export type CompareBasis = 'm2' | 'px';
+
+export interface ComparedPosition {
+  position: SavedPosition;
+  /** Value used for sorting (m² or camera px). */
+  value: number;
+  /** Change vs. the most compact position (0 for the best). */
+  deltaVsBest: number;
+}
+
+/**
+ * Compare mode: sorted by area, smallest first. Uses m² when every position is calibrated
+ * (comparable across sessions); otherwise pixels, only among positions from the same resolution
+ * as the first one — the others are left out.
+ */
+export function comparePositions(positions: readonly SavedPosition[]): { basis: CompareBasis; rows: ComparedPosition[] } {
+  const allM2 = positions.length > 0 && positions.every((p) => p.areaM2 !== null);
+  let basis: CompareBasis = 'm2';
+  let usable = [...positions];
+  if (!allM2) {
+    basis = 'px';
+    const first = positions[0];
+    usable = first ? positions.filter((p) => p.cameraWidth === first.cameraWidth && p.cameraHeight === first.cameraHeight) : [];
+  }
+  const value = (p: SavedPosition) => (basis === 'm2' ? p.areaM2! : p.areaPx);
+  usable.sort((a, b) => value(a) - value(b));
+  const best = usable[0] ? value(usable[0]) : 0;
+  return { basis, rows: usable.map((p) => ({ position: p, value: value(p), deltaVsBest: best > 0 ? value(p) / best - 1 : 0 })) };
+}
+
+const DB_NAME = 'aerocam';
+const DB_VERSION = 1;
+const STORE = 'positions';
+
+function openDb(): Promise<IDBDatabase> {
+  return new Promise((resolve, reject) => {
+    const req = indexedDB.open(DB_NAME, DB_VERSION);
+    req.onupgradeneeded = () => {
+      const db = req.result;
+      if (!db.objectStoreNames.contains(STORE)) db.createObjectStore(STORE, { keyPath: 'id' });
+    };
+    req.onsuccess = () => resolve(req.result);
+    req.onerror = () => reject(req.error ?? new Error('IndexedDB open failed'));
+  });
+}
+
+function run<T>(mode: IDBTransactionMode, op: (store: IDBObjectStore) => IDBRequest<T>): Promise<T> {
+  return openDb().then(
+    (db) =>
+      new Promise<T>((resolve, reject) => {
+        const tx = db.transaction(STORE, mode);
+        const req = op(tx.objectStore(STORE));
+        tx.oncomplete = () => {
+          db.close();
+          resolve(req.result);
+        };
+        tx.onerror = () => {
+          db.close();
+          reject(tx.error ?? new Error('IndexedDB transaction failed'));
+        };
+      }),
+  );
+}
+
+/** All saved positions, oldest first. */
+export async function listPositions(): Promise<SavedPosition[]> {
+  const raw = await run<unknown[]>('readonly', (s) => s.getAll());
+  return raw
+    .map(parsePosition)
+    .filter((p): p is SavedPosition => p !== null)
+    .sort((a, b) => a.createdAt - b.createdAt);
+}
+
+export async function savePosition(p: SavedPosition): Promise<void> {
+  await run('readwrite', (s) => s.put(p));
+}
+
+export async function deletePosition(id: string): Promise<void> {
+  await run('readwrite', (s) => s.delete(id));
+}

@@ -1,0 +1,286 @@
+import { describe, expect, it } from 'vitest';
+import { cueDue, dominantZone, formatDuration, HoldTracker, MAX_STEP_MS, STRIP_MS, STRIP_STEP_MS } from '../src/metrics/holdTracker';
+import { markerShift, TrainingController, type TrainingFrame, type TrainingTarget } from '../src/metrics/training';
+import { TargetRecorder, TARGET_RECORD_MS, type FrameSample } from '../src/metrics/targetRecorder';
+import { classifyDelta, targetDelta, type TargetArea } from '../src/metrics/zones';
+import { countForeground } from '../src/vision/maskOps';
+import { excessOverTarget, maskOutline, shiftMask } from '../src/vision/targetMask';
+import { emptyMask, fillRect } from './helpers';
+
+const T = { yellowAbove: 0.02, redAbove: 0.05 };
+
+describe('zones', () => {
+  it('classifies the delta vs target, smaller is always green', () => {
+    expect(classifyDelta(-0.3, T)).toBe('green');
+    expect(classifyDelta(0, T)).toBe('green');
+    expect(classifyDelta(0.02, T)).toBe('green');
+    expect(classifyDelta(0.021, T)).toBe('yellow');
+    expect(classifyDelta(0.05, T)).toBe('yellow');
+    expect(classifyDelta(0.051, T)).toBe('red');
+  });
+
+  const target: TargetArea = { areaPx: 100_000, areaM2: 0.4, cameraWidth: 1280, cameraHeight: 720 };
+
+  it('uses m² when both sides are calibrated', () => {
+    // 0.002 m/px → 1 px = 4e-6 m²; 105,000 px = 0.42 m² = +5% vs 0.40
+    const d = targetDelta(105_000, 0.002, 1280, 720, target);
+    expect(d?.basis).toBe('m2');
+    expect(d?.delta).toBeCloseTo(0.05, 10);
+  });
+
+  it('falls back to pixels at the same resolution, none otherwise', () => {
+    const d = targetDelta(103_000, null, 1280, 720, target);
+    expect(d).toEqual({ basis: 'px', delta: expect.closeTo(0.03, 10) as number });
+    expect(targetDelta(103_000, null, 640, 480, target)).toBeNull();
+    expect(targetDelta(103_000, 0.002, 1280, 720, { ...target, areaM2: null })?.basis).toBe('px');
+  });
+});
+
+describe('HoldTracker', () => {
+  /** Feed `seconds` of one zone at 10 Hz. */
+  function feed(h: HoldTracker, start: number, seconds: number, zone: 'green' | 'yellow' | 'red' | null): number {
+    let t = start;
+    for (let i = 0; i < seconds * 10; i++) {
+      t += 100;
+      h.add(t, zone);
+    }
+    return t;
+  }
+
+  it('counts time per zone and the green share', () => {
+    const h = new HoldTracker();
+    h.add(0, 'green');
+    let t = feed(h, 0, 30, 'green');
+    t = feed(h, t, 6, 'yellow');
+    feed(h, t, 4, 'red');
+    const s = h.summary();
+    expect(s.greenMs).toBe(30_000);
+    expect(s.yellowMs).toBe(6_000);
+    expect(s.redMs).toBe(4_000);
+    expect(s.activeMs).toBe(40_000);
+    expect(s.greenShare).toBeCloseTo(0.75, 10);
+  });
+
+  it('tracks current and best green streaks and time out of green', () => {
+    const h = new HoldTracker();
+    h.add(0, 'green');
+    let t = feed(h, 0, 20, 'green');
+    t = feed(h, t, 3, 'yellow');
+    expect(h.summary().outOfGreenMs).toBe(3_000);
+    expect(h.summary().currentGreenStreakMs).toBe(0);
+    t = feed(h, t, 10, 'green');
+    const s = h.summary();
+    expect(s.currentGreenStreakMs).toBe(10_000);
+    expect(s.bestGreenStreakMs).toBe(20_000);
+    expect(s.outOfGreenMs).toBe(0);
+  });
+
+  it('stops the clocks while paused and caps long gaps', () => {
+    const h = new HoldTracker();
+    h.add(0, 'green');
+    let t = feed(h, 0, 5, 'green');
+    t = feed(h, t, 60, null);
+    expect(h.summary().paused).toBe(true);
+    expect(h.summary().activeMs).toBe(5_000);
+    h.add(t + 10_000, 'green'); // tab was hidden for 10 s
+    expect(h.summary().greenMs).toBe(5_000 + MAX_STEP_MS);
+  });
+
+  it('keeps a per-second strip of the last 5 minutes', () => {
+    const h = new HoldTracker();
+    h.add(0, 'green');
+    let t = feed(h, 0, 3, 'green');
+    t = feed(h, t, 2, 'red');
+    feed(h, t, 2, null);
+    expect(h.stripCells()).toEqual(['green', 'green', 'green', 'red', 'red', null, null]);
+    const long = new HoldTracker();
+    long.add(0, 'green');
+    feed(long, 0, 400, 'green');
+    expect(long.stripCells().length).toBe(STRIP_MS / STRIP_STEP_MS);
+  });
+
+  it('picks the dominant zone per cell, ties to the worse one', () => {
+    expect(dominantZone({ green: 0, yellow: 0, red: 0 })).toBeNull();
+    expect(dominantZone({ green: 600, yellow: 400, red: 0 })).toBe('green');
+    expect(dominantZone({ green: 500, yellow: 500, red: 0 })).toBe('yellow');
+    expect(dominantZone({ green: 300, yellow: 300, red: 400 })).toBe('red');
+  });
+
+  it('cues after N s out of green, then every N s', () => {
+    expect(cueDue(4_900, Infinity, 5_000)).toBe(false);
+    expect(cueDue(5_000, Infinity, 5_000)).toBe(true);
+    expect(cueDue(7_000, 2_000, 5_000)).toBe(false);
+    expect(cueDue(10_000, 5_000, 5_000)).toBe(true);
+  });
+
+  it('formats durations', () => {
+    expect(formatDuration(0)).toBe('0:00');
+    expect(formatDuration(65_900)).toBe('1:05');
+    expect(formatDuration(3_725_000)).toBe('1:02:05');
+  });
+});
+
+describe('target masks', () => {
+  const w = 100;
+  const h = 100;
+
+  it('counts live pixels outside the target, with a shift', () => {
+    const target = fillRect(emptyMask(w, h), w, 20, 20, 60, 60); // 40×40
+    const live = fillRect(emptyMask(w, h), w, 20, 10, 60, 60); // 10 rows higher: head up
+    const out = emptyMask(w, h);
+    expect(excessOverTarget(live, target, w, h, 0, 0, out)).toBe(400);
+    expect(countForeground(out)).toBe(400);
+    // Same live shape shifted right by 5: the target moved with the marker → nothing extra.
+    const moved = fillRect(emptyMask(w, h), w, 25, 20, 65, 60);
+    expect(excessOverTarget(moved, target, w, h, 5, 0, out)).toBe(0);
+    expect(excessOverTarget(moved, target, w, h, 0, 0, out)).toBe(200);
+  });
+
+  it('finds the outline of a rectangle', () => {
+    const m = fillRect(emptyMask(w, h), w, 10, 10, 20, 20); // 10×10 → 36 edge px
+    const out = emptyMask(w, h);
+    expect(maskOutline(m, w, h, out)).toBe(36);
+  });
+
+  it('shifts a mask and clips at the frame', () => {
+    const m = fillRect(emptyMask(w, h), w, 90, 0, 100, 10); // 100 px
+    const out = emptyMask(w, h);
+    shiftMask(m, w, h, 5, 2, out);
+    expect(countForeground(out)).toBe(5 * 10); // 5 columns fall off the right edge
+    expect(markerShift({ x: 100, y: 100 }, { x: 120, y: 90 }, 0.5)).toEqual({ dx: 10, dy: -5 });
+    expect(markerShift(null, { x: 1, y: 1 }, 0.5)).toEqual({ dx: 0, dy: 0 });
+  });
+});
+
+function sample(t: number, areaPx: number, silhouette: Uint8Array, extra: Partial<FrameSample> = {}): FrameSample {
+  return {
+    t,
+    areaPx,
+    metersPerPixel: 0.002,
+    cameraWidth: 1280,
+    cameraHeight: 720,
+    silhouette,
+    maskWidth: 100,
+    maskHeight: 100,
+    markerCenter: { x: 640, y: 500 },
+    ...extra,
+  };
+}
+
+describe('TargetRecorder', () => {
+  it('stores median area, m², scale and the majority mask after 15 s', () => {
+    const r = new TargetRecorder();
+    r.start();
+    const steady = fillRect(emptyMask(100, 100), 100, 20, 20, 70, 70); // 2,500 px
+    const flicker = fillRect(emptyMask(100, 100), 100, 20, 10, 70, 70); // +500 px sometimes
+    let t = 0;
+    for (let i = 0; t < TARGET_RECORD_MS; i++) {
+      t = i * 100;
+      // Legs move: area alternates 100,000 / 104,000 but the median follows 100,000 (2 of 3 frames).
+      const odd = i % 3 === 2;
+      r.add(sample(t, odd ? 104_000 : 100_000, odd ? flicker : steady));
+    }
+    const res = r.takeResult();
+    expect(res).not.toBeNull();
+    expect(res!.areaPx).toBe(100_000);
+    expect(res!.areaM2).toBeCloseTo(0.4, 10);
+    expect(res!.metersPerPixel).toBe(0.002);
+    expect(countForeground(res!.mask)).toBe(2_500); // flicker in < half the frames
+    expect(res!.markerCenter).toEqual({ x: 640, y: 500 });
+    expect(r.takeResult()).toBeNull();
+  });
+
+  it('leaves m² out when not calibrated, and fails when nothing was seen', () => {
+    const r = new TargetRecorder(1_000);
+    r.start();
+    const m = fillRect(emptyMask(100, 100), 100, 0, 0, 10, 10);
+    for (let t = 0; t <= 1_000; t += 100) r.add(sample(t, 5_000, m, { metersPerPixel: null, markerCenter: null }));
+    const res = r.takeResult()!;
+    expect(res.areaM2).toBeNull();
+    expect(res.markerCenter).toBeNull();
+
+    r.start();
+    for (let t = 0; t <= 1_000; t += 100) r.add(sample(t, 0, emptyMask(100, 100)));
+    expect(r.state().status).toBe('failed');
+  });
+
+  it('fails when the resolution changes mid-recording', () => {
+    const r = new TargetRecorder(1_000);
+    r.start();
+    const m = emptyMask(100, 100);
+    r.add(sample(0, 10, m));
+    r.add(sample(100, 10, m, { cameraWidth: 640 }));
+    expect(r.state().status).toBe('failed');
+  });
+});
+
+describe('TrainingController', () => {
+  const mask = fillRect(emptyMask(100, 100), 100, 20, 20, 70, 70);
+  const target: TrainingTarget = {
+    areaPx: 100_000,
+    areaM2: 0.4,
+    cameraWidth: 1280,
+    cameraHeight: 720,
+    mask,
+    maskWidth: 100,
+    maskHeight: 100,
+    markerCenter: { x: 640, y: 500 },
+  };
+  const frame = (t: number, smoothedPx: number): TrainingFrame => ({ ...sample(t, smoothedPx, mask), smoothedPx });
+
+  it('is paused without a target', () => {
+    const c = new TrainingController(T);
+    expect(c.update(frame(0, 100_000)).zone).toBeNull();
+  });
+
+  it('judges the smoothed area: green, yellow, red, paused when out of frame', () => {
+    const c = new TrainingController(T);
+    c.setTarget(target);
+    expect(c.update(frame(0, 101_000)).zone).toBe('green');
+    expect(c.update(frame(100, 103_000)).zone).toBe('yellow');
+    expect(c.update(frame(200, 110_000)).zone).toBe('red');
+    expect(c.update(frame(300, 20_000)).zone).toBeNull();
+    const r = c.update(frame(400, 100_000));
+    expect(r.delta?.basis).toBe('m2');
+    expect(r.excessPx).toBe(0);
+    expect(c.outlineMask()).not.toBeNull();
+  });
+
+  it('does not count the hold while recording a new target', () => {
+    const c = new TrainingController(T);
+    c.setTarget(target);
+    c.startRecording();
+    expect(c.update(frame(0, 100_000)).zone).toBeNull();
+    expect(c.reading().recorder.status).toBe('recording');
+  });
+});
+
+describe('training performance', () => {
+  it('compares a 640×360 frame with the target well under a frame budget', () => {
+    const w = 640;
+    const h = 360;
+    const mask = fillRect(emptyMask(w, h), w, 200, 60, 440, 360);
+    const live = fillRect(emptyMask(w, h), w, 195, 50, 445, 360);
+    const c = new TrainingController(T);
+    c.setTarget({ areaPx: 100_000, areaM2: null, cameraWidth: 1280, cameraHeight: 720, mask, maskWidth: w, maskHeight: h, markerCenter: { x: 640, y: 500 } });
+    const f = (t: number): TrainingFrame => ({
+      t,
+      areaPx: 104_000,
+      smoothedPx: 104_000,
+      metersPerPixel: null,
+      cameraWidth: 1280,
+      cameraHeight: 720,
+      silhouette: live,
+      maskWidth: w,
+      maskHeight: h,
+      markerCenter: { x: 650, y: 500 },
+    });
+    for (let i = 0; i < 5; i++) c.update(f(i * 33));
+    const t0 = performance.now();
+    const n = 30;
+    for (let i = 0; i < n; i++) c.update(f(1000 + i * 33));
+    const ms = (performance.now() - t0) / n;
+    expect(c.reading().zone).toBe('yellow');
+    expect(ms).toBeLessThan(6);
+  });
+});

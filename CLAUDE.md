@@ -272,7 +272,7 @@ moving a slider shows "Manual", Back to auto returns to auto.
 - [x] Phase 2 — Segmentation
 - [x] Phase 2.1 — Simple UI + auto-tune (**bike check still pending**, see §6b)
 - [x] Phase 3 — Calibration and smoothing (**live camera + bike check still pending**, see §7a)
-- [ ] Phase 4 — Stay-in-the-green screen
+- [x] Phase 4 — Stay-in-the-green screen (**bike check still pending**, see §7b)
 - [ ] Phase 5 — Sessions and history
 - [ ] Phase 6 — Pose cues
 - [ ] Phase 7 — CdA / watts model
@@ -303,3 +303,29 @@ side within ±0.5 px (< 1%).
 Still to do: live check with the camera (Safari / Chrome) — ruler flow, chart, drawer; then the
 user prints the marker and checks on the bike (marker found, cardboard of known area within a few %).
 Suggest a 14 cm marker (still fits A4 with its white margin) — bigger is more precise.
+
+## 7b. Phase 4 notes (committed 2026-11-02 without a bike check — user away)
+
+- Pure TS: `metrics/zones.ts` (classify delta; m² basis when both calibrated, else px at the same
+  resolution), `metrics/holdTracker.ts` (time per zone, green streaks, 5-min strip, `cueDue`),
+  `metrics/targetRecorder.ts` (15 s: median px / m² / scale, majority mask, marker center),
+  `metrics/training.ts` (`TrainingController`: smoothed area → zone; paused below −40% = out of frame
+  and while recording; "why" mask + target outline aligned by the marker shift), `vision/targetMask.ts`.
+- Storage: `storage/positions.ts` — IndexedDB db `aerocam`, store `positions` (mask + JPEG snapshot);
+  `comparePositions` (m² if all calibrated, else px among same resolution). Active target id in settings.
+- UI: Target section in the main panel (Record target 15 s, key T, 5 s countdown; Save/Discard; list,
+  click = active target; Compare; Reset clocks), `TrainingHud` over the video (stats bar with sensor
+  placeholders, delta, time in green, streak/best, "+–.– km/h" badge placeholder, 5-min strip),
+  `CompareView` (before/after side by side + sorted table), cues (`useCues`: beep, optional on-device
+  voice only), drawer section Training (zone limits, fill opacity, why, outline, cues).
+- Not done: auto-pause on "not pedaling" (needs cadence, phase 8); road-video background (later).
+- **E2E with a synthetic camera** (`scripts/e2e/`): `make_video.py` writes a y4m rider with known
+  areas (+3.5% / +7.9%); `drive.mjs` runs a headless Chrome (own profile, fake camera) through
+  background → tune → marker → record → save → green/yellow/red. Result 2026-11-02: marker scale exact
+  (1.85 mm/px), measured +3.6% / +7.8%, two sessions gave identical m², no errors. Absolute px were
+  ~3.5% above the synthetic truth (mask edges) — relative change is what matters.
+
+Still to check on the bike: record a target in aero → whole silhouette green; lift the head a few cm →
+yellow; sit up → red with the head/shoulders in strong red; beep after 5 s out of green; strip and
+time-in-green count; Compare shows two positions side by side.
+

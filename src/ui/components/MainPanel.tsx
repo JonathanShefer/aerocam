@@ -16,6 +16,8 @@ export type RulerStep =
 
 interface Props {
   vision: VisionStats | null;
+  /** Target position section (record / pick), shown under the area number. */
+  target: ReactNode;
   countdown: number | null;
   autoTune: boolean;
   /** AI person mask available (needed for tuning with the rider on the bike). */
@@ -59,6 +61,8 @@ export function MainPanel(props: Props) {
         <AreaMetric vision={vision} metersPerPixel={scale} />
         {vision && vision.history.length > 1 && <AreaChart points={vision.history} metersPerPixel={scale} />}
       </section>
+
+      {props.target}
 
       <section className="mp-section">
         <h3 className="panel-title">Setup</h3>
