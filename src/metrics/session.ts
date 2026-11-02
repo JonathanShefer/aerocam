@@ -105,6 +105,8 @@ export interface SessionAnalysis {
   green: number;
   yellow: number;
   red: number;
+  /** Not red (green + yellow): the share of time in position. */
+  inPosition: number;
   /** Mean delta over active rows. */
   meanDelta: number | null;
   longestGreenS: number;
@@ -189,6 +191,7 @@ export function analyzeSession(rows: readonly SessionRow[]): SessionAnalysis {
     green: n ? count('green') / n : 0,
     yellow: n ? count('yellow') / n : 0,
     red: n ? count('red') / n : 0,
+    inPosition: n ? (count('green') + count('yellow')) / n : 0,
     meanDelta: mean(ds),
     longestGreenS: longest,
     firstSlipS: firstSlip,

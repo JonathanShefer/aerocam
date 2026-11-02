@@ -892,6 +892,44 @@ video.stage-layer {
   white-space: nowrap;
 }
 
+.hud-hold {
+  display: flex;
+  flex-direction: column;
+  justify-content: center;
+  gap: 2px;
+  min-width: 150px;
+  padding: 10px 18px;
+  border-radius: var(--radius);
+  background: var(--panel-strong);
+  border: 1px solid var(--panel-edge);
+  -webkit-backdrop-filter: var(--blur);
+  backdrop-filter: var(--blur);
+  box-shadow: var(--shadow);
+}
+
+.hud-hold-value {
+  font-size: 56px;
+  font-weight: 800;
+  letter-spacing: -0.03em;
+  line-height: 1;
+  font-variant-numeric: tabular-nums;
+}
+
+.hud-hold-pct {
+  font-size: 26px;
+  font-weight: 700;
+  color: var(--muted);
+}
+
+.hud-hold-split {
+  display: flex;
+  height: 6px;
+  margin: 4px 0 2px;
+  border-radius: 3px;
+  overflow: hidden;
+  background: var(--hair);
+}
+
 .hud-paused,
 .hud-note {
   position: absolute;

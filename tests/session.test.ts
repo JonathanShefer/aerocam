@@ -36,6 +36,7 @@ describe('analyzeSession', () => {
     expect(a.firstSlipS).toBe(60);
     expect(a.meanRecoveryS).toBeCloseTo((10 + 5) / 2, 10);
     expect(a.score).toBe(Math.round((100 * (105 + 5)) / 120));
+    expect(a.inPosition).toBeCloseTo(115 / 120, 10);
   });
 
   it('measures fatigue drift per 10 minutes and first vs last 10 minutes', () => {
@@ -50,7 +51,7 @@ describe('analyzeSession', () => {
 
   it('handles an empty or all-paused session', () => {
     const a = analyzeSession(rows([null, 0, 30]));
-    expect(a).toMatchObject({ activeS: 0, green: 0, meanDelta: null, score: null, driftPer10Min: null, first10: null });
+    expect(a).toMatchObject({ activeS: 0, green: 0, inPosition: 0, meanDelta: null, score: null, driftPer10Min: null, first10: null });
     expect(analyzeSession(rows(['green', 0.01, 120])).driftPer10Min).toBeNull(); // under 5 min
   });
 

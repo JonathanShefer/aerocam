@@ -1,5 +1,5 @@
 import { useEffect, useRef } from 'react';
-import { formatDuration, STRIP_MS, STRIP_STEP_MS, type StripCell } from '../../metrics/holdTracker';
+import { formatDuration, STRIP_MS, STRIP_STEP_MS, type HoldSummary, type StripCell } from '../../metrics/holdTracker';
 import type { TrainingReading } from '../../metrics/training';
 import { ZONE_CSS } from '../zoneColor';
 
@@ -90,6 +90,7 @@ export function TrainingHud({ reading, strip, targetName, metersPerPixel: barsSc
           />
           <HudStat label="Streak · best" value={formatDuration(hold.currentGreenStreakMs)} unit={formatDuration(hold.bestGreenStreakMs)} />
         </div>
+        <InPosition hold={hold} />
       </div>
       {!live && <div className="hud-paused">Paused — get back on the bike in view</div>}
       {delta?.basis === 'px' && (
@@ -97,6 +98,29 @@ export function TrainingHud({ reading, strip, targetName, metersPerPixel: barsSc
       )}
       <ZoneStrip strip={strip} />
     </>
+  );
+}
+
+/** The headline: share of the riding time not in red (green + yellow), with the zone split under it. */
+function InPosition({ hold }: { hold: HoldSummary }) {
+  const counted = hold.activeMs > 0;
+  const split = (ms: number) => `${counted ? (100 * ms) / hold.activeMs : 0}%`;
+  return (
+    <div className="hud-hold" title="Share of the riding time in green or yellow (not red). Paused time is not counted.">
+      <span className="hud-label">In position</span>
+      <span className="hud-hold-value">
+        {counted ? Math.round(hold.inPositionShare * 100) : '–'}
+        {counted && <span className="hud-hold-pct">%</span>}
+      </span>
+      <div className="hud-hold-split" aria-hidden>
+        <span style={{ width: split(hold.greenMs), background: ZONE_CSS.green }} />
+        <span style={{ width: split(hold.yellowMs), background: ZONE_CSS.yellow }} />
+        <span style={{ width: split(hold.redMs), background: ZONE_CSS.red }} />
+      </div>
+      <span className="hud-unit">
+        {formatDuration(hold.greenMs + hold.yellowMs)} of {formatDuration(hold.activeMs)}
+      </span>
+    </div>
   );
 }
 

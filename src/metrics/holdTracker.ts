@@ -18,6 +18,8 @@ export interface HoldSummary {
   redMs: number;
   /** greenMs / activeMs (0 when nothing counted). */
   greenShare: number;
+  /** Not red: (greenMs + yellowMs) / activeMs — the share of time in position (0 when nothing counted). */
+  inPositionShare: number;
   currentGreenStreakMs: number;
   bestGreenStreakMs: number;
   /** How long the position has been out of green right now (0 while green or paused). */
@@ -84,6 +86,7 @@ export class HoldTracker {
       yellowMs: yellow,
       redMs: red,
       greenShare: activeMs > 0 ? green / activeMs : 0,
+      inPositionShare: activeMs > 0 ? (green + yellow) / activeMs : 0,
       currentGreenStreakMs: this.streakMs,
       bestGreenStreakMs: this.bestStreakMs,
       outOfGreenMs: this.outMs,

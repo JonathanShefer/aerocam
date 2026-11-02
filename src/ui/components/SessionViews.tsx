@@ -110,6 +110,7 @@ export function SessionSummary({ session, onClose }: { session: SessionRecord; o
   const a = analyzeSession(session.rows);
   const name = `aerocam-${new Date(session.startedAt).toISOString().slice(0, 16).replace(':', '')}`;
   const stats: [string, string][] = [
+    ['In position (not red)', `${formatDuration(a.inPosition * a.activeS * 1000)} · ${pct(a.inPosition)}`],
     ['Score', a.score === null ? '–' : `${a.score}/100`],
     ['Time in green', `${formatDuration(a.green * a.activeS * 1000)} · ${pct(a.green)}`],
     ['Yellow / red', `${pct(a.yellow)} / ${pct(a.red)}`],
@@ -198,6 +199,7 @@ export function SessionHistory({ sessions, onOpen, onDelete, onClose }: HistoryP
               <th>When</th>
               <th>Target</th>
               <th>Length</th>
+              <th>In position</th>
               <th>In green</th>
               <th>Drift / 10 min</th>
               <th>Score</th>
@@ -214,6 +216,7 @@ export function SessionHistory({ sessions, onOpen, onDelete, onClose }: HistoryP
                 </td>
                 <td>{s.targetName ?? '–'}</td>
                 <td className="num">{formatDuration(s.durationS * 1000)}</td>
+                <td className="num">{pct(a.inPosition)}</td>
                 <td className="num">{pct(a.green)}</td>
                 <td className="num">{signedPct(a.driftPer10Min)}</td>
                 <td className="num">{a.score ?? '–'}</td>

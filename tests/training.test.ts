@@ -59,6 +59,14 @@ describe('HoldTracker', () => {
     expect(s.redMs).toBe(4_000);
     expect(s.activeMs).toBe(40_000);
     expect(s.greenShare).toBeCloseTo(0.75, 10);
+    expect(s.inPositionShare).toBeCloseTo(0.9, 10);
+  });
+
+  it('reports no in-position share before anything is counted', () => {
+    const h = new HoldTracker();
+    h.add(0, null);
+    feed(h, 0, 5, null);
+    expect(h.summary().inPositionShare).toBe(0);
   });
 
   it('tracks current and best green streaks and time out of green', () => {
