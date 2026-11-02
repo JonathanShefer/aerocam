@@ -1,0 +1,232 @@
+# AeroCam — project guide for Claude Code
+
+Read this whole file before doing anything. It is the source of truth for what we are building,
+how, and in what order. Update the **Status** section at the end whenever a phase is finished.
+
+---
+
+## 1. What we are building
+
+AeroCam is a personal, local-only web app for triathlon / time-trial **aero position training** on
+an indoor trainer.
+
+- A laptop webcam sits 1.5–2.5 m in front of the bike and films the rider **head-on** while riding.
+- The app separates rider + bike from the background (segmentation), counts the silhouette pixels,
+  and turns that into **projected frontal area A** (m²).
+- The rider saves a **target aero position**. While riding, the app shows in real time whether the
+  current position is as compact as the target — the whole silhouette is filled **green** when it is,
+  **yellow** when slipping, **red** when far off.
+- Over a session and across sessions it tracks **how well the position is held**: time in green,
+  streaks, fatigue drift.
+
+The main use is: *stay in the green*. Relative change vs. the saved target matters more than the
+absolute m² value.
+
+**Inspiration:** AeroX (https://aeroxbefaster.com/en/) — a commercial app doing this. In their UI the
+rider's whole silhouette is filled with solid semi-transparent green in a good position, a dark
+rounded stats bar sits on top (power, speed, HR, W/kg, distance), and a big "+4.1 km/h" badge shows
+speed gained vs. an upright position. They also show "AVANT / APRÈS" (before / after) side by side.
+We copy the idea, not their code or assets.
+
+**The user:** a triathlete with programming experience. Mac (MacBook Air), Chrome.
+Gear: Tacx Flux S smart trainer, Favero Assioma power pedals, Bluetooth HR strap.
+Communicates in Hebrew; the app UI is in **English**.
+
+---
+
+## 2. Physics (keep it correct)
+
+```
+Aero power:  P_aero = 0.5 * rho * CdA * v^3
+Total power: P = (0.5 * rho * CdA * v^2 + Crr * m * g) * v      (flat road, no wind)
+```
+
+- A camera measures **A only**, never Cd. Any CdA we show is an **estimate**:
+  `CdA_est = CdA_ref * (A / A_ref)`, where CdA_ref is user-entered for the target position
+  (default 0.25 m², ideally from a field test) and A_ref is the measured A of that position.
+- Typical CdA: ~0.20 m² optimized TT, ~0.40 m² upright on a road bike.
+- −10% CdA ≈ +3% speed at the same power (cube root).
+- Defaults: rho = 1.20 kg/m³, Crr = 0.004, g = 9.81.
+- Legs move every pedal stroke, so raw A oscillates. Always smooth (rolling median, default 3 s)
+  before judging position.
+- Perspective: at 1.5 m the head and hands are closer to the camera than the knees and look bigger.
+  Relative change between positions is still reliable; absolute m² has a systematic error.
+  A farther camera reduces it.
+
+---
+
+## 3. Fixed technical decisions
+
+| Area | Decision |
+| --- | --- |
+| App type | Browser app on localhost. No backend. **No video or images ever leave the computer.** |
+| Stack | Vite + React 18 + TypeScript (strict). Node 20 is installed via conda. |
+| Camera | `getUserMedia`, ideal 1280×720 @ 30 fps. Laptop camera by default; any camera selectable. |
+| Segmentation | Background subtraction vs. a captured "clean plate" of the empty scene **plus** MediaPipe person mask (`@mediapipe/tasks-vision` ImageSegmenter). Final mask = union. Person-only models miss the bike; background subtraction catches it. |
+| Pose | MediaPipe Pose Landmarker (phase 6) for head height, elbow width, asymmetry. |
+| Calibration | Printed **ArUco marker** (DICT_4X4_50, id 0, default side 10 cm) taped to the front of the bike, facing the camera → automatic meters-per-pixel in the rider's plane every session. Fallback: click both ends of a ruler held in the rider's plane + type its length. |
+| Storage | IndexedDB (sessions, positions, calibration). localStorage only for small UI prefs. Export CSV + JSON. |
+| Sensors | Web Bluetooth (Chrome only): FTMS (0x1826) for the trainer, Cycling Power (0x1818) for Assioma, Heart Rate (0x180D). Phase 8, optional — the app must work fully without sensors. |
+| Performance | ≥ 15 fps processing on a MacBook Air. Process at reduced resolution (e.g. 640×360) if needed. Move heavy work to a Web Worker if the UI drops below 15 fps. |
+| UI language | English. |
+
+---
+
+## 4. Architecture rules
+
+- Keep the vision pipeline in **pure TypeScript modules, separate from React**:
+  `capture → segment → measure → smooth → classify`. React only displays results.
+- Every number-producing function (pixel area, scale, smoothing, zones, drift, watts) gets
+  **unit tests with synthetic data of known answer** (e.g. a mask with exactly 10,000 px).
+  Use Vitest.
+- No `any`. Small files. Name things after what they measure.
+- Never block the UI thread with long loops; per-frame work must stay well under 33 ms.
+- Settings that the user tunes (thresholds, smoothing window, marker size) live in one settings
+  object with defaults, saved locally.
+
+Suggested folders:
+
+```
+src/
+  camera/        getUserMedia, device list, FPS, wake lock
+  vision/        background model, person mask, union, connected components, ROI
+  calibration/   aruco detection, manual ruler, scale
+  metrics/       area, smoothing, zones, streaks, drift
+  physics/       CdA estimate, watts, speed solver
+  sensors/       web bluetooth: FTMS, cycling power, HR
+  storage/       IndexedDB, export
+  ui/            React components and screens
+  workers/       vision worker (if needed)
+tests/
+```
+
+---
+
+## 5. Roadmap — one phase at a time
+
+Work **one phase per request**. Before coding a phase, show a short plan. After it, run the build
+and tests, tell the user exactly what to check on the bike, and stop. Commit after each phase that
+the user confirms works.
+
+### Phase 1 — Scaffold and camera screen
+- Vite + React + TS project, `npm run dev` opens Chrome.
+- Camera picker (all video inputs; remember the choice), 1280×720, mirror toggle.
+- Large live preview at the true aspect ratio, FPS counter (frames the camera actually delivers),
+  resolution shown.
+- Framing guide overlay drawn in video pixel coordinates: bike centerline, safe-frame corners,
+  shoulder band. Toggle on/off.
+- Setup tips panel: camera on the bike's centerline 1.5–2.5 m away, about shoulder height, whole
+  rider + bike in frame, plain background, no bright window behind, don't move the camera mid-session.
+- Clear messages for: permission denied (incl. macOS System Settings → Privacy & Security → Camera),
+  camera busy (FaceTime/Zoom), no camera, camera disconnected — each with a Try again button.
+- Screen wake lock while live. Keys: F full screen, G guides, M mirror.
+- Dark UI in the AeroX spirit: dark rounded panels, big tabular numbers, green accent.
+
+**Check:** the rider sees himself on the bike, FPS steady near 30.
+
+### Phase 2 — Segmentation and pixel count
+1. "Capture background": the rider steps out; average ~30 frames of the empty scene as a clean plate.
+2. Background-difference mask: per-pixel color distance in a perceptual space, adaptive threshold,
+   morphological open/close, keep the largest connected component.
+3. MediaPipe person mask; final mask = union of both. Debug toggle to view each mask separately.
+4. Region of interest: drag a rectangle to exclude floor, trainer legs, fan, etc.
+5. Overlay the mask on the video (semi-transparent) and show the silhouette pixel count.
+6. Unit tests with synthetic frames of known area.
+
+**Check:** the mask wraps rider and bike with no holes and does not grab the background.
+
+### Phase 3 — Calibration to m² and smoothing
+- ArUco detection (OpenCV.js or js-aruco2), marker size setting (default 10.0 cm, the user measures
+  the print). meters-per-pixel = side_cm / mean side in px, median over 2 s. Show found/lost and scale.
+  Warn if scale drifts > 2% within a session (camera bumped).
+- Manual fallback: freeze a frame, click both ends of a ruler held in the rider's plane, type length.
+- `A = silhouette_px * (m_per_px)^2`. Save calibration.
+- Rolling median smoothing (default 3 s); show raw and smoothed A on a live mini-chart.
+- Display A in m² with 3 decimals. State in the UI that relative % within one session does not
+  depend on calibration.
+
+**Check:** the marker is detected; a cardboard of known area held at the rider's distance reads
+within a few percent.
+
+### Phase 4 — "Stay in the green" training screen (the core)
+- **Set target:** the rider gets into his best aero position; record 15 s; store median A, a
+  snapshot, the averaged silhouette mask + contour, and a name. List of saved positions; pick one as
+  active target.
+- **Live view:** fill the **entire live silhouette** with a solid semi-transparent color (~60%):
+  GREEN when delta ≤ +2% vs target, YELLOW +2% to +5%, RED > +5% (configurable). Smooth color
+  transitions. No fill when no target is set.
+- Optional "why" layer: pixels outside the target silhouette in stronger red (head up, elbow out).
+  Align target and live masks using the ArUco marker position. Optional thin target outline.
+- **Top stats bar** (dark, rounded, semi-transparent, readable from 2 m): power, speed, HR, W/kg,
+  distance (placeholders until phase 8); delta % vs target; a large "+X.X km/h" badge (placeholder
+  until phase 7); time in green (mm:ss and %), current and best green streak.
+- **Bottom:** scrolling 5-minute strip colored by zone.
+- Cues: optional beep / short voice cue after N s (default 5) out of green. Auto-pause when out of
+  frame or not pedaling.
+- **Compare mode:** test up to 10 positions, list sorted by A with snapshots and delta %, and a
+  side-by-side before/after view of any two positions.
+- Later, not now: replace the background with a looping road video.
+
+**Check:** in aero the whole silhouette is green; lifting the head a few cm turns it yellow.
+
+### Phase 5 — Sessions and history
+- Start/stop session; sample smoothed A every second.
+- Metrics: % time in each zone, mean delta vs target, longest green streak, fatigue drift
+  (slope of A, % per 10 min) and first-10-min vs last-10-min.
+- Post-session summary with A over time and zone bands.
+- History page; trend of "% time in green" across sessions.
+- Export each session as CSV and JSON.
+
+### Phase 6 — Pose-based cues
+- MediaPipe Pose Landmarker: head height (nose/ears vs shoulders), shoulder width, elbow width,
+  left/right asymmetry. Store them with each saved position.
+- When A rises, say why: "Head up", "Elbows wide", "Shoulders open" — from the landmark that deviates
+  most from the target. Optional skeleton overlay.
+
+### Phase 7 — CdA, watts and speed model
+- Settings: CdA_ref (default 0.25 m²), air density (default 1.20, or from temperature + altitude),
+  rider + bike mass, Crr (default 0.004).
+- Live: watts lost/saved vs target at a chosen speed (default 35 km/h), and speed gained at a chosen
+  power — solve the total-power equation numerically.
+- Race projection: time saved over 40 / 90 / 180 km at the rider's power.
+- Label every CdA value as an estimate.
+
+### Phase 8 — Sensors (Web Bluetooth, Chrome)
+- Tacx Flux S via FTMS Indoor Bike Data (speed, cadence, power); if FTMS is missing, Cycling Power.
+- Favero Assioma via Cycling Power Service; when connected it is the main power source.
+- Heart rate via Heart Rate Service.
+- Sensors panel: connect/disconnect, choose power source, live values. Log power, cadence, speed,
+  HR into sessions with A, one row per second. Live virtual speed from real power + CdA estimate.
+- Later, optional: FTMS simulation parameters so resistance follows position.
+- Handle disconnects; everything works without sensors.
+
+### Phase 9 — Validation
+- Repeatability test: a static board of known area measured 10 times after moving and
+  re-calibrating → mean, SD, coefficient of variation.
+- Position repeatability: rider gets off and back into the same position 5 times → CV.
+- Write `VALIDATION.md` with results and known error sources (perspective, lighting, clothing vs
+  background color). Target: CV ≤ ~3% (AeroX claims 3%).
+
+---
+
+## 6. How to work with the user
+
+- He prefers not to type commands. Run commands yourself (`npm install`, `npm run dev`, tests).
+- Explain briefly what changed and **what exactly to check on the bike**. Keep it short.
+- If a decision is genuinely open (UI layout, thresholds), propose a default and go; ask only when
+  a wrong guess is expensive.
+- Never send video, images or measurements to any server.
+
+---
+
+## 7. Status
+
+- [x] Phase 1 — Scaffold and camera screen
+- [ ] Phase 2 — Segmentation
+- [ ] Phase 3 — Calibration and smoothing
+- [ ] Phase 4 — Stay-in-the-green screen
+- [ ] Phase 5 — Sessions and history
+- [ ] Phase 6 — Pose cues
+- [ ] Phase 7 — CdA / watts model
+- [ ] Phase 8 — Sensors
+- [ ] Phase 9 — Validation
