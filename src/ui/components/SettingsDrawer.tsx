@@ -9,12 +9,15 @@ import {
   THEMES,
   TRAINING_RANGES,
   type PhysicsSettings,
+  CALIBRATION_RANGES,
+  type CalibrationSettings,
   type MaskView,
   type SegmentationSettings,
   type Settings,
   type TrainingSettings,
 } from '../../settings/settings';
 import type { StageStats } from './CameraStage';
+import { REFERENCE_HELP, wheelDiameterMm } from '../../calibration/combine';
 
 export type SegmenterStatus = 'loading' | 'ready' | 'failed';
 
@@ -64,6 +67,7 @@ export function SettingsDrawer(props: Props) {
   const seg = settings.segmentation;
   // Moving a detection slider means the rider is tuning by hand: auto-tune off.
   const setManual = (patch: Partial<SegmentationSettings>) => onChange({ segmentation: { ...seg, ...patch, autoTune: false } });
+  const setCal = (patch: Partial<CalibrationSettings>) => onChange({ calibration: { ...settings.calibration, ...patch } });
   const setTraining = (patch: Partial<TrainingSettings>) => onChange({ training: { ...settings.training, ...patch } });
   const tr = settings.training;
   const vision = stats?.vision ?? null;
@@ -270,6 +274,70 @@ export function SettingsDrawer(props: Props) {
         />
       </Section>
 
+      <Section title="Bike profile (optional rulers)">
+        <p className="hint">
+          Fill in only what you have; empty fields are not used. Each one you fill adds a button under step 3 to click it on the
+          video once. Everything set is combined, longer lengths counting more, and checked against each other.
+        </p>
+        <OptionalField
+          label="Base bar width"
+          unit="cm"
+          help={REFERENCE_HELP.bar.measure}
+          value={settings.calibration.barWidthCm}
+          range={CALIBRATION_RANGES.barWidthCm}
+          onCommit={(v) => setCal({ barWidthCm: v })}
+        />
+        <label className="field-col">
+          <span className="field-row">
+            <span>Front tyre size</span>
+            <input
+              className="field"
+              placeholder="700x25"
+              defaultValue={settings.calibration.tyreSize}
+              onBlur={(e) => setCal({ tyreSize: e.target.value.trim() })}
+            />
+          </span>
+          <span className="hint">
+            {REFERENCE_HELP.wheel.measure}
+            {settings.calibration.tyreSize &&
+              (wheelDiameterMm(settings.calibration.tyreSize) === null
+                ? ' — not recognised; try 700x25 or 25-622.'
+                : ` — wheel height ${(wheelDiameterMm(settings.calibration.tyreSize)! / 10).toFixed(1)} cm.`)}
+          </span>
+        </label>
+        <OptionalField
+          label="Extension gap"
+          unit="cm"
+          help={REFERENCE_HELP.gap.measure}
+          value={settings.calibration.extensionGapCm}
+          range={CALIBRATION_RANGES.extensionGapCm}
+          onCommit={(v) => setCal({ extensionGapCm: v })}
+        />
+        <Check label="Use the printed marker when it is seen" checked={settings.calibration.useMarker} onChange={(v) => setCal({ useMarker: v })} />
+        <Check
+          label="Keep clicked parts between sessions"
+          checked={settings.calibration.keepBetweenSessions}
+          onChange={(v) => setCal({ keepBetweenSessions: v })}
+        />
+        <p className="hint">Only if the camera always stands on the same floor mark; the marker still checks it every session.</p>
+        <OptionalField
+          label="Camera to bars"
+          unit="cm"
+          help="Tape from the camera lens straight to the front of the base bar, along the floor mark."
+          value={settings.calibration.cameraToBarsCm}
+          range={CALIBRATION_RANGES.cameraToBarsCm}
+          onCommit={(v) => setCal({ cameraToBarsCm: v })}
+        />
+        <OptionalField
+          label="Head behind bars"
+          unit="cm"
+          help="In your aero position, how far your forehead sits behind the front of the base bar (seen from the side). Corrects head / sideways / width cm for distance."
+          value={settings.calibration.bodyBehindBarsCm}
+          range={CALIBRATION_RANGES.bodyBehindBarsCm}
+          onCommit={(v) => setCal({ bodyBehindBarsCm: v })}
+        />
+      </Section>
+
       <Section title="Calibration">
         <p className="hint">
           Print the ArUco marker (DICT_4X4_50, id 0), measure its black square and tape it to the front of the bike facing
@@ -427,5 +495,49 @@ function NumberField({ value, range, onCommit }: NumberFieldProps) {
         if (e.key === 'Enter') commit();
       }}
     />
+  );
+}
+
+interface OptionalFieldProps {
+  label: string;
+  unit: string;
+  help: string;
+  value: number | null;
+  range: { min: number; max: number; step: number };
+  onCommit: (value: number | null) => void;
+}
+
+/** A number that may be left empty (= not used); commits on blur / Enter. */
+function OptionalField({ label, unit, help, value, range, onCommit }: OptionalFieldProps) {
+  const [text, setText] = useState(value === null ? '' : String(value));
+  useEffect(() => setText(value === null ? '' : String(value)), [value]);
+  const commit = () => {
+    if (text.trim() === '') return onCommit(null);
+    const v = Number(text);
+    if (v >= range.min && v <= range.max) onCommit(v);
+    else setText(value === null ? '' : String(value));
+  };
+  return (
+    <label className="field-col">
+      <span className="field-row">
+        <span>{label}</span>
+        <input
+          className="field field-num"
+          type="number"
+          min={range.min}
+          max={range.max}
+          step={range.step}
+          placeholder="not set"
+          value={text}
+          onChange={(e) => setText(e.target.value)}
+          onBlur={commit}
+          onKeyDown={(e) => {
+            if (e.key === 'Enter') commit();
+          }}
+        />
+        {unit}
+      </span>
+      <span className="hint">{help}</span>
+    </label>
   );
 }

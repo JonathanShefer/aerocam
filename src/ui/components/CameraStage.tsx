@@ -2,6 +2,7 @@ import { useEffect, useRef, useState, type CSSProperties, type PointerEvent } fr
 import { FpsMeter } from '../../camera/fpsMeter';
 import { watchVideoFrames } from '../../camera/videoFrames';
 import { MarkerTracker, type MarkerReading } from '../../calibration/markerTracker';
+import { combineScales, referenceSource, type CombinedScale, type Reference, type ScaleSource } from '../../calibration/combine';
 import { toCameraPixels, frameCoverage } from '../../metrics/area';
 import { AreaTracker, type AreaPoint } from '../../metrics/areaTracker';
 import type { StripCell } from '../../metrics/holdTracker';
@@ -38,8 +39,9 @@ export interface VisionStats {
   marker: Omit<MarkerReading, 'corners'>;
   /** Recent samples for the live chart. */
   history: readonly AreaPoint[];
-  /** Scale used this frame (ruler or marker), m per camera px. */
+  /** Scale used this frame (all enabled sources combined), m per camera px. */
   metersPerPixel: number | null;
+  calibration: CombinedScale | null;
   training: TrainingReading;
   /** Zone per second, last 5 minutes. */
   strip: readonly StripCell[];
@@ -77,8 +79,9 @@ interface Props {
   rulerPicking: boolean;
   rulerPoints: readonly UV[];
   onRulerPoint: (point: UV) => void;
-  /** Manual scale of this session; overrides the marker. */
-  rulerScale: number | null;
+  /** Clicked known lengths (bike parts, ruler), combined with the marker. */
+  references: readonly Reference[];
+  useMarker: boolean;
   training: TrainingController;
   fillOpacity: number;
   showWhy: boolean;
@@ -195,7 +198,17 @@ export function CameraStage(props: Props) {
       // measure → smooth → classify
       const silhouettePx = toCameraPixels(frame.silhouettePx, frame.width, frame.height, frame.cameraWidth, frame.cameraHeight);
       const point = areaTracker.add(now, silhouettePx);
-      const metersPerPixel = p.rulerScale ?? markerNow.metersPerPixel;
+      const sources: ScaleSource[] = [];
+      if (p.useMarker && markerNow.metersPerPixel !== null && markerNow.sidePx !== null) {
+        // Four sides averaged and a 2 s median: at least as good as a ruler twice the side.
+        sources.push({ id: 'marker', label: 'Marker', metersPerPixel: markerNow.metersPerPixel, lengthPx: 2 * markerNow.sidePx });
+      }
+      p.references.forEach((ref, i) => {
+        const s = referenceSource(ref, frame.cameraWidth, frame.cameraHeight, `ref-${i}`);
+        if (s) sources.push(s);
+      });
+      const calibration = combineScales(sources);
+      const metersPerPixel = calibration?.metersPerPixel ?? null;
       const corners = markerNow.corners;
       const reading = training.update({
         t: now,
@@ -276,6 +289,7 @@ export function CameraStage(props: Props) {
         exposureShift: frame.exposureShift,
         personMaskActive: frame.personMask !== null,
         metersPerPixel,
+        calibration,
       };
     });
 

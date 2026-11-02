@@ -92,6 +92,79 @@ export const PHYSICS_RANGES = {
   refPowerW: { min: 50, max: 600, step: 5 },
 } as const;
 
+/** Bike profile and calibration options; anything left empty is simply not used. */
+export interface CalibrationSettings {
+  /** Use the printed ArUco marker when it is seen. */
+  useMarker: boolean;
+  barWidthCm: number | null;
+  /** Front tyre as printed, e.g. "700x25"; empty = not used. */
+  tyreSize: string;
+  extensionGapCm: number | null;
+  /** Keep clicked references between sessions (camera always on its floor mark). */
+  keepBetweenSessions: boolean;
+  /** Camera lens to the bars, cm (for the depth correction); null = no correction. */
+  cameraToBarsCm: number | null;
+  /** How far the head and shoulders sit behind the bars, cm; null = no correction. */
+  bodyBehindBarsCm: number | null;
+  /** Clicked references kept between sessions (only when keepBetweenSessions). */
+  saved: SavedReference[];
+}
+
+export interface SavedReference {
+  kind: 'bar' | 'wheel' | 'gap' | 'ruler';
+  a: { u: number; v: number };
+  b: { u: number; v: number };
+  lengthM: number;
+  cameraWidth: number;
+  cameraHeight: number;
+}
+
+export const DEFAULT_CALIBRATION: Readonly<CalibrationSettings> = Object.freeze({
+  useMarker: true,
+  barWidthCm: null,
+  tyreSize: '',
+  extensionGapCm: null,
+  keepBetweenSessions: false,
+  cameraToBarsCm: null,
+  bodyBehindBarsCm: null,
+  saved: [],
+});
+
+export const CALIBRATION_RANGES = {
+  barWidthCm: { min: 20, max: 60, step: 0.1 },
+  extensionGapCm: { min: 1, max: 30, step: 0.1 },
+  cameraToBarsCm: { min: 80, max: 600, step: 1 },
+  bodyBehindBarsCm: { min: 0, max: 100, step: 1 },
+} as const;
+
+function parseCalibration(value: unknown): CalibrationSettings {
+  const c: CalibrationSettings = { ...DEFAULT_CALIBRATION, saved: [] };
+  if (!isRecord(value)) return c;
+  if (typeof value['useMarker'] === 'boolean') c.useMarker = value['useMarker'];
+  if (typeof value['keepBetweenSessions'] === 'boolean') c.keepBetweenSessions = value['keepBetweenSessions'];
+  if (typeof value['tyreSize'] === 'string') c.tyreSize = value['tyreSize'].slice(0, 20);
+  for (const key of Object.keys(CALIBRATION_RANGES) as (keyof typeof CALIBRATION_RANGES)[]) {
+    const v = value[key];
+    const { min, max } = CALIBRATION_RANGES[key];
+    if (typeof v === 'number' && Number.isFinite(v) && v >= min && v <= max) c[key] = v;
+  }
+  const saved = value['saved'];
+  if (Array.isArray(saved)) {
+    const uv = (p: unknown) => isRecord(p) && typeof p['u'] === 'number' && typeof p['v'] === 'number';
+    c.saved = saved.filter(
+      (r): r is SavedReference =>
+        isRecord(r) &&
+        ['bar', 'wheel', 'gap', 'ruler'].includes(r['kind'] as string) &&
+        uv(r['a']) &&
+        uv(r['b']) &&
+        typeof r['lengthM'] === 'number' &&
+        typeof r['cameraWidth'] === 'number' &&
+        typeof r['cameraHeight'] === 'number',
+    );
+  }
+  return c;
+}
+
 export interface Settings {
   /** Last chosen camera; null = pick the laptop camera automatically. */
   cameraDeviceId: string | null;
@@ -117,6 +190,7 @@ export interface Settings {
   physics: PhysicsSettings;
   /** Color theme of the whole app. */
   theme: ThemeId;
+  calibration: CalibrationSettings;
 }
 
 export const DEFAULT_SEGMENTATION: Readonly<SegmentationSettings> = Object.freeze({
@@ -158,6 +232,7 @@ export const DEFAULT_SETTINGS: Readonly<Settings> = Object.freeze({
   activeTargetId: null,
   theme: 'indigo',
   physics: DEFAULT_PHYSICS,
+  calibration: DEFAULT_CALIBRATION,
 });
 
 /** Allowed range for the calibration / smoothing numbers. */
@@ -278,6 +353,7 @@ export function parseSettings(raw: string | null): Settings {
   settings.roi = parseRoi(parsed['roi']);
   settings.segmentation = parseSegmentation(parsed['segmentation']);
   settings.training = parseTraining(parsed['training']);
+  settings.calibration = parseCalibration(parsed['calibration']);
   settings.physics = { ...DEFAULT_PHYSICS };
   const phys = parsed['physics'];
   if (isRecord(phys)) {

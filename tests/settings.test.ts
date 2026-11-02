@@ -126,4 +126,22 @@ describe('settings', () => {
     const s = parseSettings(JSON.stringify({ physics: { cdaRef: 0.23, massKg: 900, crr: 'x' } }));
     expect(s.physics).toEqual({ ...DEFAULT_SETTINGS.physics, cdaRef: 0.23 });
   });
+
+  it('parses calibration options; empty ones stay unused', () => {
+    const s = parseSettings(
+      JSON.stringify({
+        calibration: {
+          barWidthCm: 42,
+          tyreSize: '700x25',
+          extensionGapCm: 'x',
+          saved: [{ kind: 'bar', a: { u: 0.4, v: 0.5 }, b: { u: 0.6, v: 0.5 }, lengthM: 0.42, cameraWidth: 1280, cameraHeight: 720 }, { kind: 'nope' }],
+        },
+      }),
+    );
+    expect(s.calibration.barWidthCm).toBe(42);
+    expect(s.calibration.tyreSize).toBe('700x25');
+    expect(s.calibration.extensionGapCm).toBeNull();
+    expect(s.calibration.saved).toHaveLength(1);
+    expect(s.calibration.useMarker).toBe(true);
+  });
 });

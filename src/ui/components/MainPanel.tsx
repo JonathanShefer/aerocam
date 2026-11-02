@@ -1,5 +1,6 @@
 import { useState, type ReactNode } from 'react';
 import { SCALE_DRIFT_WARNING } from '../../calibration/scale';
+import { AGREEMENT_LIMIT, REFERENCE_HELP, REFERENCE_LABELS, type ReferenceKind } from '../../calibration/combine';
 import { areaM2 } from '../../metrics/area';
 import type { TuningState } from '../../vision/autoTune';
 import type { BackgroundState } from '../../vision/pipeline';
@@ -9,10 +10,11 @@ import type { VisionStats } from './CameraStage';
 
 const pxFormat = new Intl.NumberFormat('en-US', { maximumFractionDigits: 0 });
 
+/** Clicking a known length: a hand-held ruler counts down first; bike parts freeze at once. */
 export type RulerStep =
-  | { step: 'countdown'; secondsLeft: number }
-  | { step: 'picking'; points: UV[] }
-  | { step: 'length'; points: [UV, UV] };
+  | { kind: ReferenceKind; step: 'countdown'; secondsLeft: number }
+  | { kind: ReferenceKind; step: 'picking'; points: UV[] }
+  | { kind: ReferenceKind; step: 'length'; points: [UV, UV] };
 
 interface Props {
   vision: VisionStats | null;
@@ -30,19 +32,21 @@ interface Props {
   onRetune: () => void;
   onToggleRoiEditing: () => void;
   onClearRoi: () => void;
-  /** Manual (ruler) scale of this session, m per camera pixel. */
-  rulerScale: number | null;
   ruler: RulerStep | null;
-  onStartRuler: () => void;
+  /** Which bike rulers have a length in Settings (others are shown disabled, with the reason). */
+  available: Record<ReferenceKind, boolean>;
+  /** Clicked references in use. */
+  references: readonly { kind: ReferenceKind }[];
+  onStartReference: (kind: ReferenceKind) => void;
   onCancelRuler: () => void;
   onRulerLength: (lengthCm: number) => void;
-  onClearRuler: () => void;
+  onRemoveReference: (index: number) => void;
   onRecalibrate: () => void;
 }
 
 /** The one side panel while riding: the area number, then the setup steps. */
 export function MainPanel(props: Props) {
-  const { vision, countdown, autoTune, hasRoi, roiEditing, rulerScale } = props;
+  const { vision, countdown, autoTune, hasRoi, roiEditing } = props;
   const background: BackgroundState = vision?.background ?? { status: 'none' };
   const tuning = vision?.tuning ?? null;
   const backgroundReady = background.status === 'ready';
@@ -54,8 +58,7 @@ export function MainPanel(props: Props) {
   else if (tuning?.phase === 'checking-empty') captureLabel = 'Checking empty scene…';
 
   const tuned = backgroundReady && tuning?.phase === 'tuned';
-  const markerScale = vision?.marker.metersPerPixel ?? null;
-  const scale = rulerScale ?? markerScale;
+  const scale = vision?.metersPerPixel ?? null;
 
   return (
     <aside className="sidebar panel main-panel">
@@ -140,15 +143,23 @@ function AreaMetric({ vision, metersPerPixel }: { vision: VisionStats | null; me
   );
 }
 
+const KINDS: readonly ReferenceKind[] = ['bar', 'wheel', 'gap', 'ruler'];
+const NEEDS: Record<ReferenceKind, string> = {
+  bar: 'Enter the base bar width in Settings → Bike profile first.',
+  wheel: 'Enter the tyre size in Settings → Bike profile first.',
+  gap: 'Enter the extension gap in Settings → Bike profile first.',
+  ruler: '',
+};
+
 function CalibrationStatus(props: Props) {
-  const { vision, ruler, rulerScale } = props;
+  const { vision, ruler, available, references } = props;
   const [lengthCm, setLengthCm] = useState('30');
 
   if (ruler?.step === 'countdown' || ruler?.step === 'picking') {
     return (
       <>
         <p className="hint tone-warn">
-          {ruler.step === 'countdown' ? 'Get the ruler into position…' : 'Click both ends of the ruler on the frozen frame.'}
+          {ruler.step === 'countdown' ? REFERENCE_HELP.ruler.measure : `${REFERENCE_LABELS[ruler.kind]}: ${REFERENCE_HELP[ruler.kind].click}`}
         </p>
         <button className="btn" onClick={props.onCancelRuler}>
           Cancel
@@ -189,43 +200,71 @@ function CalibrationStatus(props: Props) {
     );
   }
 
+  const cal = vision?.calibration ?? null;
   const marker = vision?.marker ?? null;
   const mm = (mPerPx: number) => `1 px = ${(mPerPx * 1000).toFixed(2)} mm`;
-  let status: ReactNode;
-  if (rulerScale !== null) {
-    status = <p className="hint tone-good">✓ Ruler · {mm(rulerScale)}</p>;
-  } else if (marker?.status === 'locked' && marker.metersPerPixel !== null) {
-    status = <p className="hint tone-good">✓ Marker found · {mm(marker.metersPerPixel)}</p>;
-  } else if (marker?.status === 'hidden' && marker.metersPerPixel !== null) {
-    status = <p className="hint">Marker hidden — keeping {mm(marker.metersPerPixel)}</p>;
-  } else {
-    status = <p className="hint">Looking for the marker on the bike… or use a ruler.</p>;
-  }
-  const drifted = rulerScale === null && marker !== null && Math.abs(marker.drift) > SCALE_DRIFT_WARNING;
+  const agree = cal !== null && cal.sources.length > 1;
+  const drifted = marker !== null && marker.status !== 'searching' && Math.abs(marker.drift) > SCALE_DRIFT_WARNING;
 
   return (
     <>
-      {status}
-      {drifted && (
+      {cal ? (
+        <p className="hint tone-good">
+          ✓ {mm(cal.metersPerPixel)} · from {cal.sources.length} source{cal.sources.length > 1 ? 's' : ''}
+        </p>
+      ) : (
+        <p className="hint">Looking for the marker… or click a bike part / ruler below.</p>
+      )}
+      {cal && (
+        <ul className="cal-sources">
+          {cal.sources.map((s) => {
+            const refIndex = s.id.startsWith('ref-') ? Number(s.id.slice(4)) : null;
+            const off = agree && Math.abs(s.deviation) > AGREEMENT_LIMIT;
+            return (
+              <li key={s.id} className={off ? 'tone-bad' : ''}>
+                <span>
+                  {s.label} · {mm(s.metersPerPixel)}
+                  {agree && ` · ${s.deviation >= 0 ? '+' : '−'}${Math.abs(s.deviation * 100).toFixed(1)}%`}
+                </span>
+                {refIndex !== null && (
+                  <button className="btn btn-icon" onClick={() => props.onRemoveReference(refIndex)} aria-label={`Remove ${s.label}`}>
+                    ✕
+                  </button>
+                )}
+              </li>
+            );
+          })}
+        </ul>
+      )}
+      {agree && cal.maxDeviation > AGREEMENT_LIMIT && (
         <p className="hint tone-bad">
-          ⚠ Scale changed {(marker.drift * 100).toFixed(1)}% — camera moved? Recapture the background and recalibrate.
+          ⚠ Sources disagree by {(cal.maxDeviation * 100).toFixed(1)}% — check the lengths in Settings, the marker is flat, and the
+          camera did not move.
         </p>
       )}
-      <div className="seg-row">
-        {rulerScale !== null ? (
-          <button className="btn" onClick={props.onClearRuler}>
-            Use marker
+      {drifted && (
+        <p className="hint tone-bad">
+          ⚠ Marker scale changed {(marker.drift * 100).toFixed(1)}% — camera moved? Recapture the background and recalibrate.
+        </p>
+      )}
+      <div className="cal-buttons">
+        {KINDS.map((kind) => (
+          <button
+            key={kind}
+            className="btn"
+            disabled={!available[kind]}
+            title={available[kind] ? REFERENCE_HELP[kind].click : NEEDS[kind]}
+            onClick={() => props.onStartReference(kind)}
+          >
+            {kind === 'ruler' ? 'Use a ruler' : `Click ${REFERENCE_LABELS[kind].toLowerCase()}`}
+            {references.some((r) => r.kind === kind) ? ' ✓' : ''}
           </button>
-        ) : (
-          <button className="btn" onClick={props.onStartRuler}>
-            Use a ruler
-          </button>
-        )}
+        ))}
         <button className="btn" onClick={props.onRecalibrate}>
           Recalibrate
         </button>
       </div>
-      <p className="hint">Changes in % within one session don't depend on calibration.</p>
+      <p className="hint">Everything you set is combined; longer rulers count more. Changes in % within one session don&apos;t depend on calibration.</p>
     </>
   );
 }

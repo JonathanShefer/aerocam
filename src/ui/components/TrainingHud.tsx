@@ -9,6 +9,8 @@ interface Props {
   targetName: string;
   /** Scale, to show movement in cm; px when not calibrated. */
   metersPerPixel: number | null;
+  /** Depth correction for the body behind the bars (1 = none). */
+  depth: number;
 }
 
 const PAUSED_CSS = 'rgba(148, 163, 184, 0.35)';
@@ -44,8 +46,10 @@ function sideways(px: number | null, mpp: number | null): string {
  * Over the video while a target is active: how far you are from your most compact position,
  * and in which direction. Five-minute zone strip at the bottom.
  */
-export function TrainingHud({ reading, strip, targetName, metersPerPixel }: Props) {
+export function TrainingHud({ reading, strip, targetName, metersPerPixel: barsScale, depth }: Props) {
   const { delta, zone, hold, shape } = reading;
+  // Head, shoulders and elbows sit behind the bars: farther away, so each pixel there is longer.
+  const metersPerPixel = barsScale === null ? null : barsScale * depth;
   const live = zone !== null;
   const zoneClass = live ? `zone-${zone}` : 'zone-paused';
 

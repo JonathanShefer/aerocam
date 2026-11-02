@@ -400,3 +400,15 @@ the km/h badge and Compare's race times are gone; the watts model stays in code 
 Sessions log up/side/width per second; the summary gives mean + drift per 10 min for each direction.
 Demo rider has a "Lean left" pose: reads "2.0 cm left" while the area stays green.
 
+## 7g. Calibration options = bike profile (2026-11-02)
+
+Every scale source is optional; only what the user filled in and clicked is used. Sources: printed
+marker (auto, can be switched off), base bar width, front tyre size (→ wheel height, `wheelDiameterMm`),
+extension gap, free ruler. Settings → "Bike profile (optional rulers)" holds the lengths with
+where-to-measure help (`REFERENCE_HELP` in `calibration/combine.ts`); each filled one enables a
+"Click …" button in step 3 with where-to-click help. `combineScales` = weighted mean, weight =
+(ruler length in px)² (a 290 px bar counts ~45× a 43 px gap); each source shows its deviation and the
+panel warns above 2%. Optional: keep clicked parts between sessions (camera on a floor mark; marker
+still checks), camera-to-bars + head-behind-bars → `depthFactor` applied to Head / Sideways / Width cm.
+Demo: base bar 26.7 cm clicked → marker −0.2%, bar +0.1%.
+

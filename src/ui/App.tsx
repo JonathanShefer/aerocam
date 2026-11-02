@@ -3,7 +3,7 @@ import { listCameras, pickDefaultCamera, type CameraDevice } from '../camera/dev
 import { ScreenWakeLock } from '../camera/wakeLock';
 import { DEMO_CAMERA_ID, DEMO_CAMERA_LABEL, type DemoPose } from '../camera/demoCamera';
 import { markerPrintPage } from '../calibration/markerPrint';
-import { rulerMetersPerPixel } from '../calibration/scale';
+import { depthFactor, REFERENCE_HELP, REFERENCE_LABELS, wheelDiameterMm, type Reference, type ReferenceKind } from '../calibration/combine';
 import type { RecordedTarget } from '../metrics/targetRecorder';
 import { TrainingController } from '../metrics/training';
 import { SessionRecorder, type SessionRecord } from '../metrics/session';
@@ -70,7 +70,10 @@ export function App() {
   // Calibration is per session: none of this is saved; every app start calibrates again.
   const [calibrationEpoch, setCalibrationEpoch] = useState(0);
   const [ruler, setRuler] = useState<RulerStep | null>(null);
-  const [rulerScale, setRulerScale] = useState<number | null>(null);
+  // Clicked known lengths. Kept between sessions only when the user chose so (camera on its floor mark).
+  const [references, setReferences] = useState<Reference[]>(() =>
+    settings.calibration.keepBetweenSessions ? settings.calibration.saved.map(({ kind, a, b, lengthM }) => ({ kind, a, b, lengthM })) : [],
+  );
   const [training] = useState(() => new TrainingController(zoneThresholds(settings.training)));
   const [positions, setPositions] = useState<SavedPosition[]>([]);
   const [positionsLoaded, setPositionsLoaded] = useState(false);
@@ -88,6 +91,8 @@ export function App() {
   const handsFreeRecording = useRef(false);
   const settingsRef = useRef(settings);
   settingsRef.current = settings;
+  const statsRef = useRef(stats);
+  statsRef.current = stats;
 
   // Color theme: CSS tokens keyed on <html data-aero-theme> (not data-theme: hosts like claude.ai set that one).
   useEffect(() => {
@@ -275,27 +280,65 @@ export function App() {
   useEffect(() => {
     if (ruler?.step !== 'countdown') return;
     if (ruler.secondsLeft === 0) {
-      setRuler({ step: 'picking', points: [] });
+      setRuler({ kind: ruler.kind, step: 'picking', points: [] });
       return;
     }
-    const t = window.setTimeout(() => setRuler({ step: 'countdown', secondsLeft: ruler.secondsLeft - 1 }), 1000);
+    const t = window.setTimeout(() => setRuler({ kind: ruler.kind, step: 'countdown', secondsLeft: ruler.secondsLeft - 1 }), 1000);
     return () => window.clearTimeout(t);
   }, [ruler]);
 
-  const addRulerPoint = useCallback((point: UV) => {
-    setRuler((r) => {
-      if (r?.step !== 'picking') return r;
-      const [first] = r.points;
-      return first ? { step: 'length', points: [first, point] } : { step: 'picking', points: [point] };
-    });
+  /** Known length of each bike ruler from the profile; null = not set, so not offered. */
+  const cal = settings.calibration;
+  const tyreMm = wheelDiameterMm(cal.tyreSize);
+  const knownLengthM: Record<ReferenceKind, number | null> = {
+    bar: cal.barWidthCm === null ? null : cal.barWidthCm / 100,
+    wheel: tyreMm === null ? null : tyreMm / 1000,
+    gap: cal.extensionGapCm === null ? null : cal.extensionGapCm / 100,
+    ruler: null,
+  };
+
+  const knownLengthRef = useRef(knownLengthM);
+  knownLengthRef.current = knownLengthM;
+
+  // One of each bike part; a new click replaces the old one.
+  const addReference = useCallback((ref: Reference) => {
+    setReferences((refs) => [...refs.filter((r) => r.kind === 'ruler' || r.kind !== ref.kind), ref]);
   }, []);
 
+  // Keep the clicked references between sessions when chosen (camera always on its floor mark).
+  useEffect(() => {
+    const c = settingsRef.current.calibration;
+    const size = statsRef.current;
+    if (!c.keepBetweenSessions || !size || size.width === 0) return;
+    updateSettings({ calibration: { ...c, saved: references.map((r) => ({ ...r, cameraWidth: size.width, cameraHeight: size.height })) } });
+  }, [references, settings.calibration.keepBetweenSessions, updateSettings]);
+
+  const addRulerPoint = useCallback(
+    (point: UV) => {
+      setRuler((r) => {
+        if (r?.step !== 'picking') return r;
+        const [first] = r.points;
+        if (!first) return { ...r, points: [point] };
+        const known = knownLengthRef.current[r.kind];
+        if (known !== null) {
+          addReference({ kind: r.kind, a: first, b: point, lengthM: known });
+          return null;
+        }
+        return { kind: r.kind, step: 'length', points: [first, point] };
+      });
+    },
+    [addReference],
+  );
+
   const setRulerLength = (lengthCm: number) => {
-    if (ruler?.step !== 'length' || !stats || stats.width === 0) return;
-    const scale = rulerMetersPerPixel(ruler.points[0], ruler.points[1], stats.width, stats.height, lengthCm / 100);
-    if (scale === null) return;
-    setRulerScale(scale);
+    if (ruler?.step !== 'length') return;
+    addReference({ kind: 'ruler', a: ruler.points[0], b: ruler.points[1], lengthM: lengthCm / 100 });
     setRuler(null);
+  };
+
+  const startReference = (kind: ReferenceKind) => {
+    // A hand-held ruler needs time to get into place; bike parts are already there.
+    setRuler(kind === 'ruler' ? { kind, step: 'countdown', secondsLeft: RULER_COUNTDOWN_S } : { kind, step: 'picking', points: [] });
   };
 
   // Apply each finished tuning result, unless the rider switched to manual sliders.
@@ -491,7 +534,8 @@ export function App() {
               rulerPicking={ruler?.step === 'picking'}
               rulerPoints={ruler && ruler.step !== 'countdown' ? ruler.points : []}
               onRulerPoint={addRulerPoint}
-              rulerScale={rulerScale}
+              references={references}
+              useMarker={settings.calibration.useMarker}
               training={training}
               fillOpacity={settings.training.fillOpacity}
               showWhy={settings.training.showWhy}
@@ -503,7 +547,7 @@ export function App() {
               onGesture={onGesture}
             />
           )}
-          {activeTarget && vision && <TrainingHud reading={vision.training} strip={vision.strip} targetName={activeTarget.name} metersPerPixel={vision.metersPerPixel} />}
+          {activeTarget && vision && <TrainingHud reading={vision.training} strip={vision.strip} targetName={activeTarget.name} metersPerPixel={vision.metersPerPixel} depth={depthFactor(cal.cameraToBarsCm, cal.bodyBehindBarsCm)} />}
           {gesture?.status === 'holding' && (
             <div className="countdown gesture-hold">
               <span className="countdown-number">✋✋</span>
@@ -536,12 +580,14 @@ export function App() {
           {ruler?.step === 'countdown' && (
             <div className="countdown" aria-live="assertive">
               <span className="countdown-number">{ruler.secondsLeft}</span>
-              <span>Hold the ruler level, across the rider's plane (e.g. on the handlebars)</span>
+              <span>{REFERENCE_HELP.ruler.measure}</span>
             </div>
           )}
           {ruler?.step === 'picking' && (
-            <div className="countdown">
-              <span>Frozen — click {ruler.points.length === 0 ? 'one end' : 'the other end'} of the ruler</span>
+            <div className="countdown countdown-wide">
+              <span>
+                {REFERENCE_LABELS[ruler.kind]} — {ruler.points.length === 0 ? 'click the first end' : 'now the other end'}. {REFERENCE_HELP[ruler.kind].click}
+              </span>
             </div>
           )}
           {status === 'starting' && <div className="stage-message">Starting camera…</div>}
@@ -598,14 +644,16 @@ export function App() {
           onRetune={returnToAuto}
           onToggleRoiEditing={() => setRoiEditing((on) => !on)}
           onClearRoi={() => updateSettings({ roi: null })}
-          rulerScale={rulerScale}
           ruler={ruler}
-          onStartRuler={() => setRuler({ step: 'countdown', secondsLeft: RULER_COUNTDOWN_S })}
+          available={{ bar: knownLengthM.bar !== null, wheel: knownLengthM.wheel !== null, gap: knownLengthM.gap !== null, ruler: true }}
+          references={references}
+          onStartReference={startReference}
           onCancelRuler={() => setRuler(null)}
           onRulerLength={setRulerLength}
-          onClearRuler={() => setRulerScale(null)}
+          onRemoveReference={(i) => setReferences(references.filter((_, j) => j !== i))}
           onRecalibrate={() => {
-            setRulerScale(null);
+            setReferences([]);
+            if (cal.keepBetweenSessions) updateSettings({ calibration: { ...cal, saved: [] } });
             setCalibrationEpoch((n) => n + 1);
           }}
         />

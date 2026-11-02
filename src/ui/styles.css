@@ -1277,3 +1277,39 @@ video.stage-layer {
 .hud-big .hud-value {
   font-size: 34px;
 }
+
+/* Calibration sources */
+.cal-sources {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  font-size: 12px;
+}
+
+.cal-sources li {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  gap: 8px;
+}
+
+.cal-buttons {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 6px;
+  width: 100%;
+}
+
+.countdown-wide {
+  max-width: min(720px, 92%);
+  font-size: 16px;
+}
+
+.field-col {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
