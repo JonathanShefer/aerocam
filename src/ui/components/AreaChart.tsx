@@ -9,7 +9,7 @@ interface Props {
 }
 
 const RAW_COLOR = 'rgba(139, 149, 163, 0.55)';
-const SMOOTH_COLOR = '#34d399';
+const SMOOTH_COLOR = '#2563eb';
 
 /** Live mini-chart: raw (thin, grey) and smoothed (green) area over the last minute. */
 export function AreaChart({ points, metersPerPixel }: Props) {
@@ -59,7 +59,9 @@ export function AreaChart({ points, metersPerPixel }: Props) {
       ctx.stroke();
     };
     line((p) => p.rawPx, RAW_COLOR, 1);
-    line((p) => p.smoothPx, SMOOTH_COLOR, 2);
+    // Follows the theme's accent.
+    const accent = getComputedStyle(canvas).getPropertyValue('--accent').trim() || SMOOTH_COLOR;
+    line((p) => p.smoothPx, accent, 2);
   }, [points, metersPerPixel]);
 
   return <canvas ref={ref} className="area-chart" aria-label="Area over the last minute: raw and smoothed" />;

@@ -243,6 +243,12 @@ The app must be **simple for regular riders**, not a dev tool.
     screen awake.
   - Help: setup tips and keyboard keys.
 - Top bar: brand, Full screen, ⚙ Settings. Keys still work (F, G, M, B, R, V, Esc).
+- **Look (2026-11-02):** Apple-style frosted glass (backdrop blur + saturate) over a soft gradient,
+  SF system font, sentence-case labels, tight tracking on big numbers. 5 themes as CSS tokens on
+  `<html data-theme>` (Midnight Tech default, Warm Tech Blue = the user's palette, Graphite, Arctic
+  Frost, Indigo Dusk), picked in ⚙ Settings → Theme. Accent is blue in every theme: **green is
+  reserved for "on target"** (zones and tone-good use their own tokens). Preview canvas (no camera):
+  https://claude.ai/artifact/Xenbb7QWi721kdLroqEq6w — the user has not picked a favorite yet.
 - **Segmentation should optimize itself from the image** — the user should not need the sliders.
 - Later phases (4–5) must analyze **how long and how well the tuck is held** vs the tested target
   (time in green, streaks, drift) — the user cares about this a lot.

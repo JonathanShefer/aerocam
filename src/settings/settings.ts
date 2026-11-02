@@ -7,6 +7,16 @@ import type { NormalizedRect } from '../vision/roi';
 export type MaskView = 'silhouette' | 'background' | 'person' | 'debug';
 export const MASK_VIEWS: readonly MaskView[] = ['silhouette', 'background', 'person', 'debug'];
 
+export type ThemeId = 'midnight' | 'warm' | 'graphite' | 'arctic' | 'indigo';
+/** The color themes, in picker order: name, light/dark, accent for the swatch. */
+export const THEMES: readonly { id: ThemeId; name: string; dark: boolean; accent: string }[] = [
+  { id: 'midnight', name: 'Midnight Tech', dark: true, accent: '#2563eb' },
+  { id: 'warm', name: 'Warm Tech Blue', dark: false, accent: '#2563eb' },
+  { id: 'graphite', name: 'Graphite', dark: true, accent: '#0071e3' },
+  { id: 'arctic', name: 'Arctic Frost', dark: false, accent: '#0369a1' },
+  { id: 'indigo', name: 'Indigo Dusk', dark: true, accent: '#4f46e5' },
+];
+
 export interface SegmentationSettings {
   /** Tune lightness weight and min color difference from the image; off once a slider is moved. */
   autoTune: boolean;
@@ -69,6 +79,8 @@ export interface Settings {
   training: TrainingSettings;
   /** Saved position used as the target; null = none. */
   activeTargetId: string | null;
+  /** Color theme of the whole app. */
+  theme: ThemeId;
 }
 
 export const DEFAULT_SEGMENTATION: Readonly<SegmentationSettings> = Object.freeze({
@@ -107,6 +119,7 @@ export const DEFAULT_SETTINGS: Readonly<Settings> = Object.freeze({
   smoothingSeconds: 3,
   training: DEFAULT_TRAINING,
   activeTargetId: null,
+  theme: 'midnight',
 });
 
 /** Allowed range for the calibration / smoothing numbers. */
@@ -228,6 +241,8 @@ export function parseSettings(raw: string | null): Settings {
   settings.training = parseTraining(parsed['training']);
   const targetId = parsed['activeTargetId'];
   if (typeof targetId === 'string' && targetId.length > 0) settings.activeTargetId = targetId;
+  const theme = parsed['theme'];
+  if (THEMES.some((t) => t.id === theme)) settings.theme = theme as ThemeId;
   for (const key of ['markerSizeCm', 'smoothingSeconds'] as const) {
     const v = parsed[key];
     const { min, max } = MEASUREMENT_RANGES[key];

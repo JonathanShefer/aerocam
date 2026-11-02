@@ -16,7 +16,9 @@ export function TrainingHud({ reading, strip, targetName }: Props) {
   const { delta, zone, hold } = reading;
   // Paused (out of frame) shows no delta: "-100%" would only confuse.
   const pct = delta && zone !== null ? delta.delta * 100 : null;
-  const deltaText = pct === null ? '–' : `${pct > 0 ? '+' : ''}${pct.toFixed(1)}%`;
+  // Round first so a tiny negative never shows as "-0.0%".
+  const shown = pct === null ? null : Math.round(pct * 10) / 10 || 0;
+  const deltaText = shown === null ? '–' : `${shown > 0 ? '+' : ''}${shown.toFixed(1)}%`;
   const zoneClass = zone ? `zone-${zone}` : 'zone-paused';
 
   return (

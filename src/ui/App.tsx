@@ -71,6 +71,11 @@ export function App() {
   const settingsRef = useRef(settings);
   settingsRef.current = settings;
 
+  // Color theme: CSS tokens keyed on <html data-theme>.
+  useEffect(() => {
+    document.documentElement.dataset.theme = settings.theme;
+  }, [settings.theme]);
+
   // Saved positions (IndexedDB, this browser only).
   const reloadPositions = useCallback(() => {
     return listPositions()

@@ -116,4 +116,9 @@ describe('settings', () => {
     expect(s.training.yellowAbovePct).toBe(2);
     expect(s.training.redAbovePct).toBe(5);
   });
+
+  it('keeps a known theme and ignores unknown ones', () => {
+    expect(parseSettings(JSON.stringify({ theme: 'arctic' })).theme).toBe('arctic');
+    expect(parseSettings(JSON.stringify({ theme: 'neon' })).theme).toBe('midnight');
+  });
 });

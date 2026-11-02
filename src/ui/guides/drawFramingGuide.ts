@@ -1,9 +1,10 @@
 import type { FramingGuide } from './framingGuide';
 
 const GUIDE_COLOR = 'rgba(255, 255, 255, 0.75)';
-const CENTER_COLOR = 'rgba(52, 211, 153, 0.9)';
-const BAND_FILL = 'rgba(52, 211, 153, 0.10)';
-const BAND_EDGE = 'rgba(52, 211, 153, 0.55)';
+// Sky blue, not green: green on the video means "on target".
+const CENTER_COLOR = 'rgba(125, 175, 255, 0.9)';
+const BAND_FILL = 'rgba(125, 175, 255, 0.10)';
+const BAND_EDGE = 'rgba(125, 175, 255, 0.55)';
 
 /**
  * Draw the guide onto a canvas whose size equals the video frame.

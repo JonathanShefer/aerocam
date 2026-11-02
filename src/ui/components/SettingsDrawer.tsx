@@ -1,10 +1,11 @@
-import { useEffect, useState, type ReactNode } from 'react';
+import { useEffect, useState, type CSSProperties, type ReactNode } from 'react';
 import type { CameraDevice } from '../../camera/devices';
 import { IDEAL_FPS, IDEAL_HEIGHT, IDEAL_WIDTH } from '../../camera/openCamera';
 import {
   MASK_VIEWS,
   MEASUREMENT_RANGES,
   SEGMENTATION_RANGES,
+  THEMES,
   TRAINING_RANGES,
   type MaskView,
   type SegmentationSettings,
@@ -96,6 +97,24 @@ export function SettingsDrawer(props: Props) {
         </div>
         <Check label="Mirror" hotkey="M" checked={settings.mirror} onChange={(v) => onChange({ mirror: v })} />
         <Check label="Framing guides" hotkey="G" checked={settings.showGuides} onChange={(v) => onChange({ showGuides: v })} />
+      </Section>
+
+      <Section title="Theme">
+        <div className="theme-grid" role="radiogroup" aria-label="Color theme">
+          {THEMES.map((t) => (
+            <button
+              key={t.id}
+              role="radio"
+              aria-checked={settings.theme === t.id}
+              className={`theme-option${settings.theme === t.id ? ' on' : ''}`}
+              onClick={() => onChange({ theme: t.id })}
+            >
+              <span className={`theme-swatch ${t.dark ? 'dark' : 'light'}`} style={{ '--swatch': t.accent } as CSSProperties} />
+              <span className="theme-name">{t.name}</span>
+              <span className="hint">{t.dark ? 'Dark' : 'Light'}</span>
+            </button>
+          ))}
+        </div>
       </Section>
 
       <Section title="Display">
