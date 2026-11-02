@@ -121,4 +121,9 @@ describe('settings', () => {
     expect(parseSettings(JSON.stringify({ theme: 'arctic' })).theme).toBe('arctic');
     expect(parseSettings(JSON.stringify({ theme: 'neon' })).theme).toBe('indigo');
   });
+
+  it('keeps valid physics numbers and rejects nonsense', () => {
+    const s = parseSettings(JSON.stringify({ physics: { cdaRef: 0.23, massKg: 900, crr: 'x' } }));
+    expect(s.physics).toEqual({ ...DEFAULT_SETTINGS.physics, cdaRef: 0.23 });
+  });
 });

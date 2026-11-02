@@ -873,7 +873,8 @@ video.stage-layer {
 
 .hud-badge {
   display: flex;
-  align-items: center;
+  flex-direction: column;
+  justify-content: center;
   padding: 0 20px;
   border-radius: var(--radius);
   background: var(--panel-strong);
@@ -1224,4 +1225,51 @@ video.stage-layer {
 
 .btn-danger:hover {
   background: var(--bad-ink);
+}
+
+/* Phase 5: sessions */
+.session-clock {
+  font-weight: 700;
+  font-variant-numeric: tabular-nums;
+  color: var(--bad-ink);
+}
+
+.session-chart {
+  width: 100%;
+  height: auto;
+  display: block;
+}
+
+.chart-line {
+  fill: none;
+  stroke: var(--accent-ink);
+  stroke-width: 2;
+  stroke-linejoin: round;
+}
+
+.chart-zero {
+  stroke: var(--hair);
+  stroke-dasharray: 4 4;
+}
+
+.chart-label {
+  font-size: 11px;
+  fill: var(--muted);
+}
+
+.session-stats {
+  grid-template-columns: repeat(auto-fill, minmax(200px, 1fr));
+  gap: 12px 20px;
+}
+
+.session-stat {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+
+.session-stat dd {
+  text-align: left;
+  font-size: 18px;
+  font-weight: 700;
 }

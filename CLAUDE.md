@@ -279,10 +279,10 @@ moving a slider shows "Manual", Back to auto returns to auto.
 - [x] Phase 2.1 — Simple UI + auto-tune (**bike check still pending**, see §6b)
 - [x] Phase 3 — Calibration and smoothing (**live camera + bike check still pending**, see §7a)
 - [x] Phase 4 — Stay-in-the-green screen (**bike check still pending**, see §7b)
-- [ ] Phase 5 — Sessions and history
+- [~] Phase 5 — Sessions and history (logic + UI done 2026-11-02, bike check pending)
 - [ ] Phase 6 — Pose cues
-- [ ] Phase 7 — CdA / watts model
-- [ ] Phase 8 — Sensors
+- [~] Phase 7 — CdA / watts model (done except importing an outdoor ride for CdA_ref)
+- [~] Phase 8 — Sensors (byte parsers + tests done; pairing, UI, logging need the devices)
 - [ ] Phase 9 — Validation
 
 ## 7a. Phase 3 notes (committed 2026-11-02 without a live check — user away)
@@ -358,4 +358,22 @@ time-in-green count; Compare shows two positions side by side.
   https://claude.ai/artifact/5zouW1mR2vNseBKMNSAChb — republish the same file path to update.
   Artifacts can't use the camera on this account, and confirm() is not shown there (deletes confirm
   inside the row instead).
+
+## 7d. Logic-only work done without the bike (2026-11-02)
+
+User approved doing every task that needs no camera / sensor / ride, then marking it in the
+roadmap doc (https://claude.ai/artifact/F21FCiuEk72snhz7B5sczk).
+- Phase 7: `physics/power.ts` (powerAt, speedAt by bisection, cdaEstimate, airDensity, timeSavedS;
+  tested), settings `physics` (CdA_ref 0.25, ρ 1.2, 85 kg, Crr 0.004, 35 km/h, 250 W) in the drawer
+  "Watts model (estimates)"; HUD badge = speed at ref power + watts at ref speed vs target; Compare shows
+  race time over 40/90/180 km. Not done: .fit import / virtual elevation for CdA_ref.
+- Phase 5: `metrics/session.ts` (1 Hz SessionRecorder, analyzeSession: zones, longest streak, first slip,
+  recovery, drift per 10 min (≥5 min), first/last 10 min, spread, score = green + ½ yellow; CSV),
+  `storage/sessions.ts` (IndexedDB v2 store `sessions`), `ui/components/SessionViews.tsx` (Start / Stop and
+  analyse, summary with delta chart + zone band + export, history with trend + in-row delete).
+  Demo-rider run: summary 69% green, recovery 8 s, score 85. Not done: event marking.
+- Phase 8: `sensors/parsers.ts` (FTMS Indoor Bike Data, Cycling Power + crank cadence with 16-bit wrap,
+  Heart Rate; tested with byte arrays). Pairing, power-source choice, logging, auto-pause on cadence,
+  Speed Mode need the devices.
+- Phases 6 and 9 untouched (need a pose model download + real video / real measurements).
 

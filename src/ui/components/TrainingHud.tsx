@@ -1,18 +1,32 @@
 import { useEffect, useRef } from 'react';
 import { formatDuration, STRIP_MS, STRIP_STEP_MS, type StripCell } from '../../metrics/holdTracker';
 import type { TrainingReading } from '../../metrics/training';
+import { kmhToMs, msToKmh, powerAt, speedAt } from '../../physics/power';
+import type { PhysicsSettings } from '../../settings/settings';
 import { ZONE_CSS } from '../zoneColor';
 
 interface Props {
   reading: TrainingReading;
   strip: readonly StripCell[];
   targetName: string;
+  physics: PhysicsSettings;
+}
+
+/** Estimated cost of the current position vs the target: speed at the reference power, watts at the reference speed. */
+export function positionCost(delta: number, p: PhysicsSettings): { speedKmh: number; watts: number } {
+  const model = { rho: p.rho, massKg: p.massKg, crr: p.crr };
+  const cdaNow = p.cdaRef * (1 + delta);
+  const v = kmhToMs(p.refSpeedKmh);
+  return {
+    speedKmh: msToKmh(speedAt(p.refPowerW, cdaNow, model) - speedAt(p.refPowerW, p.cdaRef, model)),
+    watts: powerAt(v, cdaNow, model) - powerAt(v, p.cdaRef, model),
+  };
 }
 
 const PAUSED_CSS = 'rgba(148, 163, 184, 0.35)';
 
 /** Over the video while a target is active: stats bar on top, 5-minute zone strip at the bottom. */
-export function TrainingHud({ reading, strip, targetName }: Props) {
+export function TrainingHud({ reading, strip, targetName, physics }: Props) {
   const { delta, zone, hold } = reading;
   // Paused (out of frame) shows no delta: "-100%" would only confuse.
   const pct = delta && zone !== null ? delta.delta * 100 : null;
@@ -20,6 +34,12 @@ export function TrainingHud({ reading, strip, targetName }: Props) {
   const shown = pct === null ? null : Math.round(pct * 10) / 10 || 0;
   const deltaText = shown === null ? '–' : `${shown > 0 ? '+' : ''}${shown.toFixed(1)}%`;
   const zoneClass = zone ? `zone-${zone}` : 'zone-paused';
+  const cost = shown === null ? null : positionCost(shown / 100, physics);
+  const speedText = cost === null ? '–' : `${cost.speedKmh >= 0 ? '+' : '−'}${Math.abs(cost.speedKmh).toFixed(1)} km/h`;
+  const wattsText =
+    cost === null
+      ? `at ${physics.refPowerW} W`
+      : `${Math.abs(cost.watts) < 0.5 ? '±' : cost.watts > 0 ? '+' : '−'}${Math.abs(cost.watts).toFixed(0)} W at ${physics.refSpeedKmh} km/h`;
 
   return (
     <>
@@ -40,9 +60,13 @@ export function TrainingHud({ reading, strip, targetName }: Props) {
           />
           <HudStat label="Streak · best" value={formatDuration(hold.currentGreenStreakMs)} unit={formatDuration(hold.bestGreenStreakMs)} />
         </div>
-        {/* Speed gain vs upright comes with the watts model in phase 7. */}
-        <div className="hud-badge" title="Speed gained vs upright — coming with the watts model">
-          <span className="hud-badge-value">+–.– km/h</span>
+        <div
+          className={`hud-badge ${zoneClass}`}
+          title={`Estimate vs ${targetName}: speed at ${physics.refPowerW} W, watts at ${physics.refSpeedKmh} km/h (CdA ${physics.cdaRef} m² assumed for the target)`}
+        >
+          <span className="hud-label">vs target · est.</span>
+          <span className="hud-badge-value hud-value">{speedText}</span>
+          <span className="hud-unit">{wattsText}</span>
         </div>
       </div>
       {zone === null && <div className="hud-paused">Paused — get back on the bike in view</div>}

@@ -6,6 +6,8 @@ import { markerPrintPage } from '../calibration/markerPrint';
 import { rulerMetersPerPixel } from '../calibration/scale';
 import type { RecordedTarget } from '../metrics/targetRecorder';
 import { TrainingController } from '../metrics/training';
+import { SessionRecorder, type SessionRecord } from '../metrics/session';
+import { deleteSession, listSessions, saveSession } from '../storage/sessions';
 import { backToAuto, MASK_VIEWS, withTuning, zoneThresholds, type MaskView } from '../settings/settings';
 import { deletePosition, listPositions, positionFromRecording, savePosition, type SavedPosition } from '../storage/positions';
 import type { UV } from '../vision/roi';
@@ -17,6 +19,7 @@ import { SettingsDrawer, type SegmenterStatus } from './components/SettingsDrawe
 import { CompareView } from './components/CompareView';
 import { TargetSection, type PendingTarget } from './components/TargetSection';
 import { TrainingHud } from './components/TrainingHud';
+import { SessionHistory, SessionSection, SessionSummary } from './components/SessionViews';
 import { useCues } from './useCues';
 import { useCamera } from './useCamera';
 import { useSettings } from './useSettings';
@@ -74,6 +77,11 @@ export function App() {
   const [pendingTarget, setPendingTarget] = useState<PendingTarget | null>(null);
   const [targetCountdown, setTargetCountdown] = useState<number | null>(null);
   const [compareOpen, setCompareOpen] = useState(false);
+  const [recorder] = useState(() => new SessionRecorder());
+  const [sessionRunning, setSessionRunning] = useState(false);
+  const [sessions, setSessions] = useState<SessionRecord[]>([]);
+  const [summary, setSummary] = useState<SessionRecord | null>(null);
+  const [historyOpen, setHistoryOpen] = useState(false);
   const [handDetector, setHandDetector] = useState<HandDetector | null>(null);
   const [handStatus, setHandStatus] = useState<SegmenterStatus>('loading');
   /** The running recording was started by the hand gesture: save it without a click. */
@@ -94,6 +102,13 @@ export function App() {
       .finally(() => setPositionsLoaded(true));
   }, []);
   useEffect(() => void reloadPositions(), [reloadPositions]);
+
+  const reloadSessions = useCallback(() => {
+    return listSessions()
+      .then(setSessions)
+      .catch((err: unknown) => console.error('Could not read sessions', err));
+  }, []);
+  useEffect(() => void reloadSessions(), [reloadSessions]);
 
   const activeTarget = positions.find((p) => p.id === settings.activeTargetId) ?? null;
   // Keyed on the id: reloading the list (after saving another position) must not reset the clocks.
@@ -349,6 +364,8 @@ export function App() {
         setRoiEditing(false);
         setSettingsOpen(false);
         setCompareOpen(false);
+        setSummary(null);
+        setHistoryOpen(false);
         setRuler(null);
         return;
       }
@@ -381,6 +398,31 @@ export function App() {
   const trainingReading = vision?.training ?? null;
   useCues(trainingReading && trainingReading.zone !== null ? trainingReading.hold.outOfGreenMs : null, settings.training);
   const nextName = `Aero ${positions.length + 1}`;
+
+  // Session: one row per second from the 4 Hz stats (smoothed area, delta, zone).
+  useEffect(() => {
+    if (!recorder.running || !vision) return;
+    recorder.add(performance.now(), {
+      areaPx: vision.smoothedPx,
+      metersPerPixel: vision.metersPerPixel,
+      delta: vision.training.delta?.delta ?? null,
+      zone: vision.training.zone,
+    });
+  }, [recorder, vision]);
+  const startSession = () => {
+    recorder.start(performance.now(), Date.now(), activeTarget?.id ?? null, activeTarget?.name ?? null);
+    training.resetHold();
+    setSessionRunning(true);
+  };
+  const stopSession = () => {
+    const record = recorder.stop(performance.now(), `ses-${Date.now().toString(36)}`);
+    setSessionRunning(false);
+    if (!record) return;
+    setSummary(record);
+    saveSession(record)
+      .then(reloadSessions)
+      .catch((err: unknown) => console.error('Could not save the session', err));
+  };
   const backgroundReady = vision?.background.status === 'ready' && vision.tuning.phase !== 'checking-empty';
   useEffect(() => {
     if (!demo || !backgroundReady || demoPose !== 'away') return;
@@ -457,7 +499,7 @@ export function App() {
               onGesture={onGesture}
             />
           )}
-          {activeTarget && vision && <TrainingHud reading={vision.training} strip={vision.strip} targetName={activeTarget.name} />}
+          {activeTarget && vision && <TrainingHud reading={vision.training} strip={vision.strip} targetName={activeTarget.name} physics={settings.physics} />}
           {gesture?.status === 'holding' && (
             <div className="countdown gesture-hold">
               <span className="countdown-number">✋✋</span>
@@ -532,6 +574,17 @@ export function App() {
               onResetHold={() => training.resetHold()}
             />
           }
+          session={
+            <SessionSection
+              running={sessionRunning}
+              elapsedS={recorder.elapsedS(performance.now())}
+              hasTarget={activeTarget !== null}
+              sessionCount={sessions.length}
+              onStart={startSession}
+              onStop={stopSession}
+              onHistory={() => setHistoryOpen(true)}
+            />
+          }
           countdown={countdown}
           autoTune={settings.segmentation.autoTune}
           personMaskAvailable={settings.segmentation.usePersonMask && segmenterStatus === 'ready'}
@@ -552,7 +605,20 @@ export function App() {
             setCalibrationEpoch((n) => n + 1);
           }}
         />
-        {compareOpen && <CompareView positions={positions} mirror={settings.mirror} onClose={() => setCompareOpen(false)} />}
+        {summary && <SessionSummary session={summary} onClose={() => setSummary(null)} />}
+        {historyOpen && !summary && (
+          <SessionHistory
+            sessions={sessions}
+            onOpen={setSummary}
+            onDelete={(id) => {
+              deleteSession(id)
+                .then(reloadSessions)
+                .catch((err: unknown) => console.error('Could not delete the session', err));
+            }}
+            onClose={() => setHistoryOpen(false)}
+          />
+        )}
+        {compareOpen && <CompareView positions={positions} mirror={settings.mirror} physics={settings.physics} onClose={() => setCompareOpen(false)} />}
         {settingsOpen && (
           <SettingsDrawer
             settings={settings}

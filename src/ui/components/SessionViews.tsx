@@ -1,0 +1,231 @@
+import { useState } from 'react';
+import { formatDuration } from '../../metrics/holdTracker';
+import { analyzeSession, sessionToCsv, type SessionRecord } from '../../metrics/session';
+import { downloadFile } from '../../storage/sessions';
+import { ZONE_CSS } from '../zoneColor';
+
+const pct = (x: number | null, digits = 0) => (x === null ? '–' : `${(x * 100).toFixed(digits)}%`);
+const signedPct = (x: number | null) => (x === null ? '–' : `${x > 0 ? '+' : ''}${(x * 100).toFixed(1)}%`);
+const dateLabel = (ms: number) =>
+  new Date(ms).toLocaleString(undefined, { day: 'numeric', month: 'short', hour: '2-digit', minute: '2-digit' });
+
+interface SectionProps {
+  running: boolean;
+  elapsedS: number;
+  hasTarget: boolean;
+  sessionCount: number;
+  onStart: () => void;
+  onStop: () => void;
+  onHistory: () => void;
+}
+
+/** Main panel: start / stop a session, open the history. */
+export function SessionSection({ running, elapsedS, hasTarget, sessionCount, onStart, onStop, onHistory }: SectionProps) {
+  return (
+    <section className="mp-section">
+      <h3 className="panel-title">Session</h3>
+      {running ? (
+        <div className="seg-row">
+          <span className="session-clock">● {formatDuration(elapsedS * 1000)}</span>
+          <button className="btn btn-primary" onClick={onStop}>
+            Stop and analyse
+          </button>
+        </div>
+      ) : (
+        <>
+          <button className="btn btn-primary btn-block" onClick={onStart} disabled={!hasTarget}>
+            Start session
+          </button>
+          {!hasTarget && <p className="hint">Record or pick a target first: a session measures how well you hold it.</p>}
+        </>
+      )}
+      {sessionCount > 0 && (
+        <button className="btn-link" onClick={onHistory}>
+          History ({sessionCount})
+        </button>
+      )}
+    </section>
+  );
+}
+
+/** Delta over time with the zone of each second as a colored band underneath. */
+function DeltaChart({ session }: { session: SessionRecord }) {
+  const w = 640;
+  const h = 160;
+  const rows = session.rows;
+  const end = Math.max(1, rows[rows.length - 1]?.t ?? 1);
+  const deltas = rows.flatMap((r) => (r.delta === null || r.zone === null ? [] : [r.delta]));
+  const hi = Math.max(0.08, ...deltas);
+  const lo = Math.min(-0.04, ...deltas);
+  const x = (t: number) => (t / end) * w;
+  const y = (d: number) => 8 + ((hi - d) / (hi - lo)) * (h - 40);
+  let path = '';
+  let open = false;
+  for (const r of rows) {
+    if (r.delta === null || r.zone === null) {
+      open = false;
+      continue;
+    }
+    path += `${open ? 'L' : 'M'}${x(r.t).toFixed(1)} ${y(r.delta).toFixed(1)}`;
+    open = true;
+  }
+  return (
+    <svg className="session-chart" viewBox={`0 0 ${w} ${h}`} role="img" aria-label="Change vs target over the session">
+      <line x1="0" x2={w} y1={y(0)} y2={y(0)} className="chart-zero" />
+      <text x="4" y={y(0) - 4} className="chart-label">
+        target
+      </text>
+      <path d={path} className="chart-line" />
+      {rows.map((r) => (
+        <rect
+          key={r.t}
+          x={x(r.t)}
+          y={h - 22}
+          width={Math.max(1, w / end)}
+          height="14"
+          fill={r.zone ? ZONE_CSS[r.zone] : 'var(--hair)'}
+        />
+      ))}
+      <text x="4" y={h - 26} className="chart-label">
+        0:00
+      </text>
+      <text x={w - 4} y={h - 26} textAnchor="end" className="chart-label">
+        {formatDuration(end * 1000)}
+      </text>
+    </svg>
+  );
+}
+
+/** After a session: how long and how well the tuck was held. */
+export function SessionSummary({ session, onClose }: { session: SessionRecord; onClose: () => void }) {
+  const a = analyzeSession(session.rows);
+  const name = `aerocam-${new Date(session.startedAt).toISOString().slice(0, 16).replace(':', '')}`;
+  const stats: [string, string][] = [
+    ['Score', a.score === null ? '–' : `${a.score}/100`],
+    ['Time in green', `${formatDuration(a.green * a.activeS * 1000)} · ${pct(a.green)}`],
+    ['Yellow / red', `${pct(a.yellow)} / ${pct(a.red)}`],
+    ['Longest green streak', formatDuration(a.longestGreenS * 1000)],
+    ['First slip after', a.firstSlipS === null ? 'never' : formatDuration(a.firstSlipS * 1000)],
+    ['Back to green in', a.meanRecoveryS === null ? '–' : `${a.meanRecoveryS.toFixed(0)} s on average`],
+    ['Mean vs target', signedPct(a.meanDelta)],
+    ['Fatigue drift', a.driftPer10Min === null ? 'needs 5 min' : `${signedPct(a.driftPer10Min)} per 10 min`],
+    ['First 10 / last 10 min', a.first10 === null ? 'needs 20 min' : `${signedPct(a.first10)} / ${signedPct(a.last10)}`],
+    ['Minute-to-minute spread', a.spread === null ? '–' : `±${(a.spread * 100).toFixed(1)}%`],
+  ];
+  return (
+    <div className="compare-backdrop" role="dialog" aria-label="Session summary">
+      <div className="compare panel">
+        <header className="drawer-head">
+          <h2>
+            Session · {dateLabel(session.startedAt)} · {formatDuration(session.durationS * 1000)}
+          </h2>
+          <button className="btn" onClick={onClose} aria-label="Close" title="Close (Esc)">
+            ✕
+          </button>
+        </header>
+        <p className="hint">
+          Target: {session.targetName ?? 'none'} · counted {formatDuration(a.activeS * 1000)} (pauses left out)
+        </p>
+        <DeltaChart session={session} />
+        <dl className="stat-list session-stats">
+          {stats.map(([k, v]) => (
+            <div key={k} className="session-stat">
+              <dt>{k}</dt>
+              <dd>{v}</dd>
+            </div>
+          ))}
+        </dl>
+        <div className="seg-row">
+          <button className="btn" onClick={() => downloadFile(`${name}.csv`, sessionToCsv(session), 'text/csv')}>
+            Export CSV
+          </button>
+          <button className="btn" onClick={() => downloadFile(`${name}.json`, JSON.stringify(session, null, 1), 'application/json')}>
+            Export JSON
+          </button>
+        </div>
+      </div>
+    </div>
+  );
+}
+
+interface HistoryProps {
+  sessions: readonly SessionRecord[];
+  onOpen: (s: SessionRecord) => void;
+  onDelete: (id: string) => void;
+  onClose: () => void;
+}
+
+/** All sessions, newest first, with the trend of time in green. */
+export function SessionHistory({ sessions, onOpen, onDelete, onClose }: HistoryProps) {
+  const [confirmId, setConfirmId] = useState<string | null>(null);
+  const analysed = sessions.map((s) => ({ s, a: analyzeSession(s.rows) }));
+  const trend = [...analysed].reverse();
+  const tw = 640;
+  const th = 80;
+  const points = trend.map(({ a }, i) => `${trend.length > 1 ? (i / (trend.length - 1)) * tw : tw / 2},${th - 8 - a.green * (th - 16)}`);
+  return (
+    <div className="compare-backdrop" role="dialog" aria-label="Session history">
+      <div className="compare panel">
+        <header className="drawer-head">
+          <h2>Session history</h2>
+          <button className="btn" onClick={onClose} aria-label="Close" title="Close (Esc)">
+            ✕
+          </button>
+        </header>
+        {trend.length > 1 && (
+          <svg className="session-chart" viewBox={`0 0 ${tw} ${th}`} role="img" aria-label="Time in green per session, oldest to newest">
+            <polyline points={points.join(' ')} className="chart-line" />
+            <text x="4" y="12" className="chart-label">
+              time in green, oldest → newest
+            </text>
+          </svg>
+        )}
+        <table className="compare-table">
+          <thead>
+            <tr>
+              <th>When</th>
+              <th>Target</th>
+              <th>Length</th>
+              <th>In green</th>
+              <th>Drift / 10 min</th>
+              <th>Score</th>
+              <th />
+            </tr>
+          </thead>
+          <tbody>
+            {analysed.map(({ s, a }) => (
+              <tr key={s.id}>
+                <td>
+                  <button className="btn-link" onClick={() => onOpen(s)}>
+                    {dateLabel(s.startedAt)}
+                  </button>
+                </td>
+                <td>{s.targetName ?? '–'}</td>
+                <td className="num">{formatDuration(s.durationS * 1000)}</td>
+                <td className="num">{pct(a.green)}</td>
+                <td className="num">{signedPct(a.driftPer10Min)}</td>
+                <td className="num">{a.score ?? '–'}</td>
+                <td>
+                  {confirmId === s.id ? (
+                    <span className="seg-row">
+                      <button className="btn btn-danger" onClick={() => onDelete(s.id)}>
+                        Delete
+                      </button>
+                      <button className="btn" onClick={() => setConfirmId(null)}>
+                        Keep
+                      </button>
+                    </span>
+                  ) : (
+                    <button className="btn btn-icon" onClick={() => setConfirmId(s.id)} aria-label="Delete session">
+                      ✕
+                    </button>
+                  )}
+                </td>
+              </tr>
+            ))}
+          </tbody>
+        </table>
+      </div>
+    </div>
+  );
+}

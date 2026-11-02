@@ -1,0 +1,79 @@
+import { describe, expect, it } from 'vitest';
+import { analyzeSession, SessionRecorder, sessionToCsv, slope, type SessionRow } from '../src/metrics/session';
+import type { Zone } from '../src/metrics/zones';
+
+/** Rows from (zone, delta, seconds) runs. */
+function rows(...runs: [Zone | null, number, number][]): SessionRow[] {
+  const out: SessionRow[] = [];
+  for (const [zone, delta, secs] of runs) {
+    for (let i = 0; i < secs; i++) out.push({ t: out.length, areaPx: 100_000, areaM2: 0.4, delta, zone });
+  }
+  return out;
+}
+
+describe('SessionRecorder', () => {
+  it('keeps one row per second, the latest sample, and stops into a record', () => {
+    const r = new SessionRecorder();
+    r.start(1000, 1_700_000_000_000, 'pos-1', 'Aero 1');
+    r.add(1000, { areaPx: 1, metersPerPixel: null, delta: 0, zone: 'green' });
+    r.add(1500, { areaPx: 2, metersPerPixel: 0.002, delta: 0.01, zone: 'green' });
+    r.add(2100, { areaPx: 3, metersPerPixel: 0.002, delta: 0.03, zone: 'yellow' });
+    const rec = r.stop(3000, 's1')!;
+    expect(rec.rows.map((x) => x.areaPx)).toEqual([2, 3]);
+    expect(rec.rows[1]!.areaM2).toBeCloseTo(3 * 4e-6, 12);
+    expect(rec).toMatchObject({ durationS: 2, targetName: 'Aero 1', metersPerPixel: 0.002, startedAt: 1_700_000_000_000 });
+    expect(r.running).toBe(false);
+  });
+});
+
+describe('analyzeSession', () => {
+  it('zones, longest streak, first slip, recovery and score', () => {
+    // 60 green, 10 yellow, 30 green, 5 red, 20 paused, 15 green
+    const a = analyzeSession(rows(['green', 0, 60], ['yellow', 0.03, 10], ['green', 0, 30], ['red', 0.08, 5], [null, 0, 20], ['green', 0, 15]));
+    expect(a.activeS).toBe(120);
+    expect(a.green).toBeCloseTo(105 / 120, 10);
+    expect(a.longestGreenS).toBe(60);
+    expect(a.firstSlipS).toBe(60);
+    expect(a.meanRecoveryS).toBeCloseTo((10 + 5) / 2, 10);
+    expect(a.score).toBe(Math.round((100 * (105 + 5)) / 120));
+  });
+
+  it('measures fatigue drift per 10 minutes and first vs last 10 minutes', () => {
+    // Delta rises linearly by 1% every 10 minutes over 30 minutes, all counted.
+    const r: SessionRow[] = Array.from({ length: 1800 }, (_, i) => ({ t: i, areaPx: 1, areaM2: null, delta: (i / 600) * 0.01, zone: 'green' }));
+    const a = analyzeSession(r);
+    expect(a.driftPer10Min).toBeCloseTo(0.01, 10);
+    expect(a.first10).toBeCloseTo(0.005, 3);
+    expect(a.last10).toBeCloseTo(0.025, 3);
+    expect(a.spread).toBeGreaterThan(0);
+  });
+
+  it('handles an empty or all-paused session', () => {
+    const a = analyzeSession(rows([null, 0, 30]));
+    expect(a).toMatchObject({ activeS: 0, green: 0, meanDelta: null, score: null, driftPer10Min: null, first10: null });
+    expect(analyzeSession(rows(['green', 0.01, 120])).driftPer10Min).toBeNull(); // under 5 min
+  });
+
+  it('slope of a straight line', () => {
+    expect(slope([0, 1, 2, 3], [1, 3, 5, 7])).toBeCloseTo(2, 10);
+    expect(slope([1], [1])).toBeNull();
+  });
+});
+
+describe('sessionToCsv', () => {
+  it('writes a header and one line per second', () => {
+    const csv = sessionToCsv({
+      id: 's',
+      startedAt: 0,
+      durationS: 2,
+      targetId: null,
+      targetName: null,
+      metersPerPixel: null,
+      rows: [
+        { t: 0, areaPx: 100, areaM2: 0.4, delta: 0.012345, zone: 'green' },
+        { t: 1, areaPx: 0, areaM2: null, delta: null, zone: null },
+      ],
+    });
+    expect(csv).toBe('t_s,area_px,area_m2,delta_pct,zone\n0,100,0.4000,1.23,green\n1,0,,,paused\n');
+  });
+});

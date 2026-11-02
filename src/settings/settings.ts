@@ -58,6 +58,38 @@ export interface TrainingSettings {
   countdownBeeps: boolean;
 }
 
+export interface PhysicsSettings {
+  /** CdA of the target position, m² (ideally from a field test). */
+  cdaRef: number;
+  /** Air density, kg/m³. */
+  rho: number;
+  /** Rider + bike, kg. */
+  massKg: number;
+  crr: number;
+  /** Speed at which watts lost / saved are shown, km/h. */
+  refSpeedKmh: number;
+  /** Power at which speed gained is shown, W. */
+  refPowerW: number;
+}
+
+export const DEFAULT_PHYSICS: Readonly<PhysicsSettings> = Object.freeze({
+  cdaRef: 0.25,
+  rho: 1.2,
+  massKg: 85,
+  crr: 0.004,
+  refSpeedKmh: 35,
+  refPowerW: 250,
+});
+
+export const PHYSICS_RANGES = {
+  cdaRef: { min: 0.12, max: 0.6, step: 0.001 },
+  rho: { min: 0.9, max: 1.4, step: 0.01 },
+  massKg: { min: 40, max: 160, step: 0.5 },
+  crr: { min: 0.001, max: 0.015, step: 0.0005 },
+  refSpeedKmh: { min: 15, max: 60, step: 0.5 },
+  refPowerW: { min: 50, max: 600, step: 5 },
+} as const;
+
 export interface Settings {
   /** Last chosen camera; null = pick the laptop camera automatically. */
   cameraDeviceId: string | null;
@@ -79,6 +111,8 @@ export interface Settings {
   training: TrainingSettings;
   /** Saved position used as the target; null = none. */
   activeTargetId: string | null;
+  /** Watts / speed model (every CdA shown is an estimate). */
+  physics: PhysicsSettings;
   /** Color theme of the whole app. */
   theme: ThemeId;
 }
@@ -120,6 +154,7 @@ export const DEFAULT_SETTINGS: Readonly<Settings> = Object.freeze({
   training: DEFAULT_TRAINING,
   activeTargetId: null,
   theme: 'indigo',
+  physics: DEFAULT_PHYSICS,
 });
 
 /** Allowed range for the calibration / smoothing numbers. */
@@ -239,6 +274,15 @@ export function parseSettings(raw: string | null): Settings {
   settings.roi = parseRoi(parsed['roi']);
   settings.segmentation = parseSegmentation(parsed['segmentation']);
   settings.training = parseTraining(parsed['training']);
+  settings.physics = { ...DEFAULT_PHYSICS };
+  const phys = parsed['physics'];
+  if (isRecord(phys)) {
+    for (const key of Object.keys(PHYSICS_RANGES) as (keyof PhysicsSettings)[]) {
+      const v = phys[key];
+      const { min, max } = PHYSICS_RANGES[key];
+      if (typeof v === 'number' && Number.isFinite(v) && v >= min && v <= max) settings.physics[key] = v;
+    }
+  }
   const targetId = parsed['activeTargetId'];
   if (typeof targetId === 'string' && targetId.length > 0) settings.activeTargetId = targetId;
   const theme = parsed['theme'];

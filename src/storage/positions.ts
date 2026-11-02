@@ -106,8 +106,10 @@ export function comparePositions(positions: readonly SavedPosition[]): { basis: 
 }
 
 const DB_NAME = 'aerocam';
-const DB_VERSION = 1;
+/** v2 added the sessions store. */
+const DB_VERSION = 2;
 const STORE = 'positions';
+export const SESSIONS_STORE = 'sessions';
 
 function openDb(): Promise<IDBDatabase> {
   return new Promise((resolve, reject) => {
@@ -115,6 +117,7 @@ function openDb(): Promise<IDBDatabase> {
     req.onupgradeneeded = () => {
       const db = req.result;
       if (!db.objectStoreNames.contains(STORE)) db.createObjectStore(STORE, { keyPath: 'id' });
+      if (!db.objectStoreNames.contains(SESSIONS_STORE)) db.createObjectStore(SESSIONS_STORE, { keyPath: 'id' });
     };
     req.onsuccess = () => resolve(req.result);
     req.onerror = () => reject(req.error ?? new Error('IndexedDB open failed'));
@@ -122,11 +125,16 @@ function openDb(): Promise<IDBDatabase> {
 }
 
 function run<T>(mode: IDBTransactionMode, op: (store: IDBObjectStore) => IDBRequest<T>): Promise<T> {
+  return runOn(STORE, mode, op);
+}
+
+/** One request in one transaction on `storeName` of the app's database. */
+export function runOn<T>(storeName: string, mode: IDBTransactionMode, op: (store: IDBObjectStore) => IDBRequest<T>): Promise<T> {
   return openDb().then(
     (db) =>
       new Promise<T>((resolve, reject) => {
-        const tx = db.transaction(STORE, mode);
-        const req = op(tx.objectStore(STORE));
+        const tx = db.transaction(storeName, mode);
+        const req = op(tx.objectStore(storeName));
         tx.oncomplete = () => {
           db.close();
           resolve(req.result);

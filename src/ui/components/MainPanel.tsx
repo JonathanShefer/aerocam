@@ -18,6 +18,8 @@ interface Props {
   vision: VisionStats | null;
   /** Target position section (record / pick), shown under the area number. */
   target: ReactNode;
+  /** Session section (start / stop / history), under the target. */
+  session: ReactNode;
   countdown: number | null;
   autoTune: boolean;
   /** AI person mask available (needed for tuning with the rider on the bike). */
@@ -63,6 +65,8 @@ export function MainPanel(props: Props) {
       </section>
 
       {props.target}
+
+      {props.session}
 
       <section className="mp-section">
         <h3 className="panel-title">Setup</h3>

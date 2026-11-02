@@ -5,8 +5,10 @@ import {
   MASK_VIEWS,
   MEASUREMENT_RANGES,
   SEGMENTATION_RANGES,
+  PHYSICS_RANGES,
   THEMES,
   TRAINING_RANGES,
+  type PhysicsSettings,
   type MaskView,
   type SegmentationSettings,
   type Settings,
@@ -185,6 +187,33 @@ export function SettingsDrawer(props: Props) {
           range={TRAINING_RANGES.cueAfterSeconds}
           onChange={(v) => setTraining({ cueAfterSeconds: v })}
         />
+      </Section>
+
+      <Section title="Watts model (estimates)">
+        <p className="hint">
+          A camera measures frontal area, not drag. CdA of the target comes from you (a field test is best); other
+          positions are scaled from it by area.
+        </p>
+        {(
+          [
+            ['cdaRef', 'CdA of the target', 'm²'],
+            ['massKg', 'Rider + bike', 'kg'],
+            ['rho', 'Air density', 'kg/m³'],
+            ['crr', 'Rolling resistance Crr', ''],
+            ['refSpeedKmh', 'Show watts at', 'km/h'],
+            ['refPowerW', 'Show speed at', 'W'],
+          ] as const
+        ).map(([key, label, unit]) => (
+          <label key={key} className="field-row">
+            <span>{label}</span>
+            <NumberField
+              value={settings.physics[key]}
+              range={PHYSICS_RANGES[key]}
+              onCommit={(v) => onChange({ physics: { ...settings.physics, [key]: v } as PhysicsSettings })}
+            />
+            {unit}
+          </label>
+        ))}
       </Section>
 
       <Section title="Detection">
