@@ -19,6 +19,8 @@ import { useCues } from './useCues';
 import { useCamera } from './useCamera';
 import { useSettings } from './useSettings';
 import { PersonSegmenter } from '../vision/personSegmenter';
+import { HandDetector } from '../vision/handDetector';
+import { doneBeep, gestureBeep, goBeep, savedBeep, tickBeep } from './sounds';
 import { VisionPipeline } from '../vision/pipeline';
 
 /** Seconds to step out of frame before the clean plate is captured. */
@@ -62,6 +64,10 @@ export function App() {
   const [pendingTarget, setPendingTarget] = useState<PendingTarget | null>(null);
   const [targetCountdown, setTargetCountdown] = useState<number | null>(null);
   const [compareOpen, setCompareOpen] = useState(false);
+  const [handDetector, setHandDetector] = useState<HandDetector | null>(null);
+  const [handStatus, setHandStatus] = useState<SegmenterStatus>('loading');
+  /** The running recording was started by the hand gesture: save it without a click. */
+  const handsFreeRecording = useRef(false);
   const settingsRef = useRef(settings);
   settingsRef.current = settings;
 
@@ -84,36 +90,104 @@ export function App() {
     if (positionsLoaded && settings.activeTargetId !== null && activeTarget === null) updateSettings({ activeTargetId: null });
   }, [positionsLoaded, settings.activeTargetId, activeTarget, updateSettings]);
 
-  // Target countdown, then 15 s of recording in the training controller.
+  // Hand detector for the hands-free start, loaded only while that option is on.
+  const gestureStart = settings.training.gestureStart;
+  useEffect(() => {
+    if (!gestureStart) return;
+    let cancelled = false;
+    let loaded: HandDetector | null = null;
+    setHandStatus('loading');
+    HandDetector.create()
+      .then((detector) => {
+        if (cancelled) {
+          detector.close();
+          return;
+        }
+        loaded = detector;
+        setHandDetector(detector);
+        setHandStatus('ready');
+      })
+      .catch((err: unknown) => {
+        console.error('Hand detector failed to load', err);
+        if (!cancelled) setHandStatus('failed');
+      });
+    return () => {
+      cancelled = true;
+      setHandDetector(null);
+      loaded?.close();
+    };
+  }, [gestureStart]);
+
+  const beeps = settings.training.countdownBeeps;
+  const beepsRef = useRef(beeps);
+  beepsRef.current = beeps;
+
+  // Target countdown (beeping each second), then 15 s of recording in the training controller.
   useEffect(() => {
     if (targetCountdown === null) return;
     if (targetCountdown === 0) {
+      if (beepsRef.current) goBeep();
       training.startRecording();
       setTargetCountdown(null);
       return;
     }
+    if (beepsRef.current) tickBeep();
     const t = window.setTimeout(() => setTargetCountdown(targetCountdown - 1), 1000);
     return () => window.clearTimeout(t);
   }, [targetCountdown, training]);
 
   const startTargetRecording = useCallback(() => {
+    handsFreeRecording.current = false;
     setPendingTarget(null);
     setTargetCountdown((c) => c ?? TARGET_COUNTDOWN_S);
   }, []);
   const cancelTargetRecording = () => {
+    handsFreeRecording.current = false;
     setTargetCountdown(null);
     training.cancelRecording();
   };
-  const onRecorded = useCallback((rec: RecordedTarget, snapshot: Blob | null) => setPendingTarget({ rec, snapshot }), []);
+
+  const storePosition = useCallback(
+    (pending: PendingTarget, name: string) => {
+      const position = positionFromRecording(pending.rec, name, pending.snapshot);
+      return savePosition(position)
+        .then(reloadPositions)
+        .then(() => updateSettings({ activeTargetId: position.id }));
+    },
+    [reloadPositions, updateSettings],
+  );
+  const nextNameRef = useRef('Aero 1');
+  nextNameRef.current = `Aero ${positions.length + 1}`;
+
+  const onRecorded = useCallback(
+    (rec: RecordedTarget, snapshot: Blob | null) => {
+      if (beepsRef.current) doneBeep();
+      if (!handsFreeRecording.current) {
+        setPendingTarget({ rec, snapshot });
+        return;
+      }
+      // Hands-free: no click needed on the bike — save right away under the next default name.
+      handsFreeRecording.current = false;
+      storePosition({ rec, snapshot }, nextNameRef.current)
+        .then(() => window.setTimeout(savedBeep, 600))
+        .catch((err: unknown) => console.error('Could not save the position', err));
+    },
+    [storePosition],
+  );
   const saveTarget = (name: string) => {
     if (!pendingTarget) return;
-    const position = positionFromRecording(pendingTarget.rec, name, pendingTarget.snapshot);
     setPendingTarget(null);
-    savePosition(position)
-      .then(reloadPositions)
-      .then(() => updateSettings({ activeTargetId: position.id }))
-      .catch((err: unknown) => console.error('Could not save the position', err));
+    storePosition(pendingTarget, name).catch((err: unknown) => console.error('Could not save the position', err));
   };
+
+  const busyRef = useRef(false);
+  const onGesture = useCallback(() => {
+    if (busyRef.current) return;
+    gestureBeep();
+    setPendingTarget(null);
+    handsFreeRecording.current = true;
+    setTargetCountdown((c) => c ?? TARGET_COUNTDOWN_S);
+  }, []);
   const removePosition = (id: string) => {
     deletePosition(id)
       .then(reloadPositions)
@@ -153,6 +227,7 @@ export function App() {
       setCountdown(null);
       return;
     }
+    if (beepsRef.current && countdown <= 3) tickBeep();
     const t = window.setTimeout(() => setCountdown(countdown - 1), 1000);
     return () => window.clearTimeout(t);
   }, [countdown, pipeline]);
@@ -286,6 +361,17 @@ export function App() {
   const trainingReading = vision?.training ?? null;
   useCues(trainingReading && trainingReading.zone !== null ? trainingReading.hold.outOfGreenMs : null, settings.training);
   const nextName = `Aero ${positions.length + 1}`;
+  const recordingNow = trainingReading?.recorder.status === 'recording';
+  // No gesture while counting down, recording, capturing the background or calibrating.
+  const busy =
+    targetCountdown !== null ||
+    recordingNow ||
+    countdown !== null ||
+    vision?.background.status !== 'ready' ||
+    ruler !== null ||
+    pendingTarget !== null;
+  busyRef.current = busy;
+  const gesture = vision?.gesture ?? null;
 
   const activeLabel = cameras.find((c) => c.deviceId === settings.cameraDeviceId)?.label ?? '';
 
@@ -339,9 +425,18 @@ export function App() {
               showWhy={settings.training.showWhy}
               showTargetOutline={settings.training.showTargetOutline}
               onRecorded={onRecorded}
+              handDetector={handDetector}
+              gestureArmed={!busy}
+              onGesture={onGesture}
             />
           )}
           {activeTarget && vision && <TrainingHud reading={vision.training} strip={vision.strip} targetName={activeTarget.name} />}
+          {gesture?.status === 'holding' && (
+            <div className="countdown gesture-hold">
+              <span className="countdown-number">✋✋</span>
+              <span>Hold your hands up… {Math.round(gesture.progress * 100)}%</span>
+            </div>
+          )}
           {targetCountdown !== null && (
             <div className="countdown" aria-live="assertive">
               <span className="countdown-number">{targetCountdown}</span>
@@ -390,6 +485,7 @@ export function App() {
               pending={pendingTarget}
               mirror={settings.mirror}
               defaultName={nextName}
+              handsFree={settings.training.gestureStart && handStatus === 'ready'}
               onRecord={startTargetRecording}
               onCancelRecord={cancelTargetRecording}
               onSave={saveTarget}
@@ -431,6 +527,7 @@ export function App() {
             cameraLabel={activeLabel}
             wakeLockActive={wakeLockActive}
             segmenterStatus={segmenterStatus}
+            handStatus={settings.training.gestureStart ? handStatus : null}
             onBackToAuto={returnToAuto}
             onPrintMarker={() => openMarkerPrintPage(settings.markerSizeCm)}
             onClose={() => setSettingsOpen(false)}

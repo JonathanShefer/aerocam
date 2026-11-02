@@ -42,6 +42,10 @@ export interface TrainingSettings {
   /** Short spoken cue (on-device voice only). */
   cueVoice: boolean;
   cueAfterSeconds: number;
+  /** Show both open hands (10 fingers) to start recording a target, hands-free. */
+  gestureStart: boolean;
+  /** Beep each countdown second, at the start and end of a recording. */
+  countdownBeeps: boolean;
 }
 
 export interface Settings {
@@ -87,6 +91,8 @@ export const DEFAULT_TRAINING: Readonly<TrainingSettings> = Object.freeze({
   cueSound: true,
   cueVoice: false,
   cueAfterSeconds: 5,
+  gestureStart: true,
+  countdownBeeps: true,
 });
 
 export const DEFAULT_SETTINGS: Readonly<Settings> = Object.freeze({
@@ -177,7 +183,7 @@ function parseTraining(value: unknown): TrainingSettings {
     const { min, max } = TRAINING_RANGES[key];
     if (typeof v === 'number' && Number.isFinite(v) && v >= min && v <= max) t[key] = v;
   }
-  for (const key of ['showWhy', 'showTargetOutline', 'cueSound', 'cueVoice'] as const) {
+  for (const key of ['showWhy', 'showTargetOutline', 'cueSound', 'cueVoice', 'gestureStart', 'countdownBeeps'] as const) {
     const v = value[key];
     if (typeof v === 'boolean') t[key] = v;
   }

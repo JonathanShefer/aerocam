@@ -7,6 +7,8 @@ import { AreaTracker, type AreaPoint } from '../../metrics/areaTracker';
 import type { StripCell } from '../../metrics/holdTracker';
 import type { RecordedTarget } from '../../metrics/targetRecorder';
 import type { TrainingController, TrainingReading } from '../../metrics/training';
+import type { HandDetector } from '../../vision/handDetector';
+import { GestureTrigger, type GestureState } from '../../vision/handGestures';
 import type { MaskView } from '../../settings/settings';
 import type { TuningState } from '../../vision/autoTune';
 import type { BackgroundState, PipelineParams, VisionPipeline } from '../../vision/pipeline';
@@ -41,6 +43,9 @@ export interface VisionStats {
   training: TrainingReading;
   /** Zone per second, last 5 minutes. */
   strip: readonly StripCell[];
+  /** Hands-free start: open hands seen in the last check, and the hold progress. */
+  openHands: number;
+  gesture: GestureState;
 }
 
 export interface StageStats {
@@ -80,7 +85,16 @@ interface Props {
   showTargetOutline: boolean;
   /** A target recording finished: its data plus a JPEG of the frame. */
   onRecorded: (rec: RecordedTarget, snapshot: Blob | null) => void;
+  /** Hand detector; null while loading or when the gesture start is off. */
+  handDetector: HandDetector | null;
+  /** Look for the gesture now (off while a countdown or recording runs). */
+  gestureArmed: boolean;
+  /** Both open hands were held up. */
+  onGesture: () => void;
 }
+
+/** Hands are checked this often (the recognizer costs ~10–20 ms, so not every frame). */
+const GESTURE_INTERVAL_MS = 150;
 
 /** JPEG of the current camera frame, 640 wide (raw orientation). */
 function grabSnapshot(video: HTMLVideoElement): Promise<Blob | null> {
@@ -161,9 +175,12 @@ export function CameraStage(props: Props) {
     let image: ImageData | null = null;
     let pixels: Uint32Array | null = null;
     let smoothedMs = 0;
-    let latest: Omit<VisionStats, 'processingFps' | 'background' | 'tuning' | 'marker' | 'history' | 'training' | 'strip'> | null =
+    let latest: Omit<VisionStats, 'processingFps' | 'background' | 'tuning' | 'marker' | 'history' | 'training' | 'strip' | 'openHands' | 'gesture'> | null =
       null;
     const fillColor = new FillColor();
+    const gestureTrigger = new GestureTrigger();
+    let lastGestureCheck = -Infinity;
+    let openHands = 0;
 
     const stopWatching = watchVideoFrames(video, (now, n) => {
       cameraFps.addFrames(now, n);
@@ -193,6 +210,20 @@ export function CameraStage(props: Props) {
           ? { x: (corners[0].x + corners[1].x + corners[2].x + corners[3].x) / 4, y: (corners[0].y + corners[1].y + corners[2].y + corners[3].y) / 4 }
           : null,
       });
+      // Hands-free start: two open hands held up.
+      if (p.handDetector && p.gestureArmed && !p.frozen && now - lastGestureCheck >= GESTURE_INTERVAL_MS) {
+        lastGestureCheck = now;
+        try {
+          openHands = p.handDetector.openHands(video, now);
+        } catch (err) {
+          console.error('Hand detection failed', err);
+          openHands = 0;
+        }
+        if (gestureTrigger.update(now, openHands)) p.onGesture();
+      } else if (!p.handDetector || !p.gestureArmed) {
+        openHands = 0;
+        gestureTrigger.reset();
+      }
       const recorded = training.takeRecording();
       if (recorded) void grabSnapshot(video).then((blob) => live.current.onRecorded(recorded, blob));
       smoothedMs = smoothedMs === 0 ? frame.timings.totalMs : smoothedMs + MS_SMOOTHING * (frame.timings.totalMs - smoothedMs);
@@ -256,6 +287,8 @@ export function CameraStage(props: Props) {
           history: areaTracker.points().slice(),
           training: training.reading(),
           strip: training.strip().slice(),
+          openHands,
+          gesture: gestureTrigger.state(),
         };
       }
       onStats({ fps: cameraFps.fps(), width: s.width, height: s.height, vision });

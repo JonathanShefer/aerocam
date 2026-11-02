@@ -325,7 +325,16 @@ Suggest a 14 cm marker (still fits A4 with its white margin) — bigger is more 
   (1.85 mm/px), measured +3.6% / +7.8%, two sessions gave identical m², no errors. Absolute px were
   ~3.5% above the synthetic truth (mask edges) — relative change is what matters.
 
-Still to check on the bike: record a target in aero → whole silhouette green; lift the head a few cm →
+**Hands-free start (2026-11-02, user request):** show both open hands (10 fingers) for 0.8 s → gesture beep →
+5 s countdown with a tick per second → long beep, 15 s recording → double beep → saved automatically as
+"Aero N" and made the active target → chime. `vision/handGestures.ts` (pure: finger count, Open_Palm,
+`GestureTrigger` hold + release-before-retrigger, tested), `vision/handDetector.ts` (MediaPipe
+GestureRecognizer, model `public/models/gesture_recognizer.task` 8.4 MB, downloaded with the user's OK,
+runs locally ~12 ms per check every 150 ms). Armed only when the background is ready and nothing else is
+running. Sounds in `ui/sounds.ts`; settings `gestureStart`, `countdownBeeps` (Training section). Audio
+needs one click/key in the page first (browser rule). Not testable with the synthetic video — needs real hands.
+
+Still to check on the bike: hands-free start (10 fingers → beeps → saved); record a target in aero → whole silhouette green; lift the head a few cm →
 yellow; sit up → red with the head/shoulders in strong red; beep after 5 s out of green; strip and
 time-in-green count; Compare shows two positions side by side.
 

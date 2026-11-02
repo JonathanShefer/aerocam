@@ -36,6 +36,8 @@ interface Props {
   countdown: number | null;
   pending: PendingTarget | null;
   mirror: boolean;
+  /** Hands-free start (10 fingers) is on. */
+  handsFree: boolean;
   /** Next default name, e.g. "Aero 3". */
   defaultName: string;
   onRecord: () => void;
@@ -81,6 +83,7 @@ export function TargetSection(props: Props) {
         <button className="btn btn-primary btn-block" onClick={props.onRecord}>
           Record target (15 s) <kbd>T</kbd>
         </button>
+        {props.handsFree && <p className="hint">Hands-free: on the bike, hold both open hands up (10 fingers) for 1 second.</p>}
       </>
     );
   }

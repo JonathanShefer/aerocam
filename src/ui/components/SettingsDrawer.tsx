@@ -40,6 +40,8 @@ interface Props {
   cameraLabel: string;
   wakeLockActive: boolean;
   segmenterStatus: SegmenterStatus;
+  /** Hand detector for the hands-free start; null when that option is off. */
+  handStatus: SegmenterStatus | null;
   onBackToAuto: () => void;
   onPrintMarker: () => void;
   onClose: () => void;
@@ -137,6 +139,23 @@ export function SettingsDrawer(props: Props) {
         <Slider label="Fill opacity" value={tr.fillOpacity} range={TRAINING_RANGES.fillOpacity} onChange={(v) => setTraining({ fillOpacity: v })} />
         <Check label="Show why (red where you stick out)" checked={tr.showWhy} onChange={(v) => setTraining({ showWhy: v })} />
         <Check label="Target outline" checked={tr.showTargetOutline} onChange={(v) => setTraining({ showTargetOutline: v })} />
+ <Check
+          label="Hands-free start: show 10 fingers"
+          checked={tr.gestureStart}
+          onChange={(v) => setTraining({ gestureStart: v })}
+          badge={
+            props.handStatus && (
+              <span className={`badge ${props.handStatus === 'ready' ? 'tone-good' : props.handStatus === 'failed' ? 'tone-bad' : ''}`}>
+                {props.handStatus}
+              </span>
+            )
+          }
+        />
+        <p className="hint">
+          On the bike, hold both open hands up for 1 s: 5 s countdown with beeps, 15 s recording, saved automatically
+          as the new target.
+        </p>
+        <Check label="Countdown beeps" checked={tr.countdownBeeps} onChange={(v) => setTraining({ countdownBeeps: v })} />
         <Check label="Beep when out of green" checked={tr.cueSound} onChange={(v) => setTraining({ cueSound: v })} />
         <Check label="Voice cue (on-device voice)" checked={tr.cueVoice} onChange={(v) => setTraining({ cueVoice: v })} />
         <Slider

@@ -950,3 +950,9 @@ video.stage-layer {
     grid-template-columns: 1fr;
   }
 }
+
+/* Hands-free start */
+.gesture-hold {
+  top: 40%;
+  bottom: auto;
+}
