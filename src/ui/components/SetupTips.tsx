@@ -27,7 +27,8 @@ export function SetupTips({ open, onToggle }: Props) {
         </ul>
       )}
       <p className="keys">
-        <kbd>F</kbd> full screen <kbd>G</kbd> guides <kbd>M</kbd> mirror
+        <kbd>F</kbd> full screen <kbd>G</kbd> guides <kbd>M</kbd> mirror <kbd>B</kbd> background <kbd>R</kbd> region{' '}
+        <kbd>V</kbd> mask view
       </p>
     </section>
   );

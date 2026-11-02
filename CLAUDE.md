@@ -222,7 +222,7 @@ within a few percent.
 ## 7. Status
 
 - [x] Phase 1 — Scaffold and camera screen
-- [ ] Phase 2 — Segmentation
+- [x] Phase 2 — Segmentation
 - [ ] Phase 3 — Calibration and smoothing
 - [ ] Phase 4 — Stay-in-the-green screen
 - [ ] Phase 5 — Sessions and history

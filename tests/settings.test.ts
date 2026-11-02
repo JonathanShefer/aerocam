@@ -26,6 +26,28 @@ describe('settings', () => {
     expect(loadSettings(store)).toEqual(s);
   });
 
+  it('keeps valid segmentation numbers and rejects out-of-range ones', () => {
+    const s = parseSettings(
+      JSON.stringify({ segmentation: { sensitivity: 5, cleanupRadius: 99, usePersonMask: false, minColorDistance: 'x' } }),
+    );
+    expect(s.segmentation.sensitivity).toBe(5);
+    expect(s.segmentation.cleanupRadius).toBe(DEFAULT_SETTINGS.segmentation.cleanupRadius);
+    expect(s.segmentation.usePersonMask).toBe(false);
+    expect(s.segmentation.minColorDistance).toBe(DEFAULT_SETTINGS.segmentation.minColorDistance);
+  });
+
+  it('accepts a valid ROI and drops a broken one', () => {
+    const roi = { x: 0.1, y: 0.2, width: 0.5, height: 0.6 };
+    expect(parseSettings(JSON.stringify({ roi })).roi).toEqual(roi);
+    expect(parseSettings(JSON.stringify({ roi: { x: 0.8, y: 0, width: 0.5, height: 0.5 } })).roi).toBeNull();
+    expect(parseSettings(JSON.stringify({ roi: 'all' })).roi).toBeNull();
+  });
+
+  it('accepts only known mask views', () => {
+    expect(parseSettings(JSON.stringify({ maskView: 'debug' })).maskView).toBe('debug');
+    expect(parseSettings(JSON.stringify({ maskView: 'rainbow' })).maskView).toBe('silhouette');
+  });
+
   it('works with no storage at all', () => {
     expect(loadSettings(null)).toEqual(DEFAULT_SETTINGS);
     expect(() => saveSettings(DEFAULT_SETTINGS, null)).not.toThrow();

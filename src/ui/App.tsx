@@ -1,12 +1,19 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { listCameras, pickDefaultCamera, type CameraDevice } from '../camera/devices';
 import { ScreenWakeLock } from '../camera/wakeLock';
+import { MASK_VIEWS, type MaskView } from '../settings/settings';
 import { CameraProblemView } from './components/CameraProblemView';
 import { CameraStage, type StageStats } from './components/CameraStage';
+import { SegmentationPanel, type SegmenterStatus } from './components/SegmentationPanel';
 import { SetupTips } from './components/SetupTips';
 import { StatsPanel } from './components/StatsPanel';
 import { useCamera } from './useCamera';
 import { useSettings } from './useSettings';
+import { PersonSegmenter } from '../vision/personSegmenter';
+import { VisionPipeline } from '../vision/pipeline';
+
+/** Seconds to step out of frame before the clean plate is captured. */
+const BACKGROUND_COUNTDOWN_S = 10;
 
 function toggleFullscreen(): void {
   if (document.fullscreenElement) void document.exitFullscreen();
@@ -21,8 +28,53 @@ export function App() {
   const [stats, setStats] = useState<StageStats | null>(null);
   const [wakeLockActive, setWakeLockActive] = useState(false);
   const [isFullscreen, setIsFullscreen] = useState(false);
+  const [pipeline] = useState(() => new VisionPipeline());
+  const [segmenterStatus, setSegmenterStatus] = useState<SegmenterStatus>('loading');
+  const [countdown, setCountdown] = useState<number | null>(null);
+  const [roiEditing, setRoiEditing] = useState(false);
   const settingsRef = useRef(settings);
   settingsRef.current = settings;
+
+  // Load the MediaPipe person segmenter once (model and wasm are served locally).
+  useEffect(() => {
+    let cancelled = false;
+    let loaded: PersonSegmenter | null = null;
+    PersonSegmenter.create()
+      .then((segmenter) => {
+        if (cancelled) {
+          segmenter.close();
+          return;
+        }
+        loaded = segmenter;
+        pipeline.setSegmenter(segmenter);
+        setSegmenterStatus('ready');
+      })
+      .catch((err: unknown) => {
+        console.error('Person segmenter failed to load', err);
+        if (!cancelled) setSegmenterStatus('failed');
+      });
+    return () => {
+      cancelled = true;
+      pipeline.setSegmenter(null);
+      loaded?.close();
+    };
+  }, [pipeline]);
+
+  // Background capture countdown: gives the rider time to step out of frame.
+  useEffect(() => {
+    if (countdown === null) return;
+    if (countdown === 0) {
+      pipeline.startBackgroundCapture();
+      setCountdown(null);
+      return;
+    }
+    const t = window.setTimeout(() => setCountdown(countdown - 1), 1000);
+    return () => window.clearTimeout(t);
+  }, [countdown, pipeline]);
+
+  const startBackgroundCountdown = useCallback(() => {
+    setCountdown((c) => c ?? BACKGROUND_COUNTDOWN_S);
+  }, []);
 
   const refreshCameras = useCallback(() => {
     void listCameras().then(setCameras);
@@ -69,7 +121,7 @@ export function App() {
     return () => document.removeEventListener('fullscreenchange', onChange);
   }, []);
 
-  // Keyboard: F full screen, G guides, M mirror.
+  // Keyboard: F full screen, G guides, M mirror, B capture background, R draw region, V mask view.
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
       if (e.metaKey || e.ctrlKey || e.altKey || e.repeat) return;
@@ -82,12 +134,16 @@ export function App() {
       if (key === 'f') toggleFullscreen();
       else if (key === 'g') updateSettings({ showGuides: !s.showGuides });
       else if (key === 'm') updateSettings({ mirror: !s.mirror });
+      else if (key === 'b') startBackgroundCountdown();
+      else if (key === 'r') setRoiEditing((on) => !on);
+      else if (key === 'v') updateSettings({ maskView: nextMaskView(s.maskView) });
+      else if (key === 'escape') setRoiEditing(false);
       else return;
       e.preventDefault();
     };
     window.addEventListener('keydown', onKey);
     return () => window.removeEventListener('keydown', onKey);
-  }, [updateSettings]);
+  }, [updateSettings, startBackgroundCountdown]);
 
   const retry = () => {
     refreshCameras();
@@ -138,18 +194,59 @@ export function App() {
       <main className="main">
         <div className="stage-area">
           {stream && (
-            <CameraStage stream={stream} mirror={settings.mirror} showGuides={settings.showGuides} onStats={setStats} />
+            <CameraStage
+              stream={stream}
+              mirror={settings.mirror}
+              showGuides={settings.showGuides}
+              pipeline={pipeline}
+              params={settings.segmentation}
+              roi={settings.roi}
+              showMask={settings.showMask}
+              maskView={settings.maskView}
+              roiEditing={roiEditing}
+              onRoiDrawn={(roi) => {
+                updateSettings({ roi });
+                setRoiEditing(false);
+              }}
+              onStats={setStats}
+            />
+          )}
+          {countdown !== null && (
+            <div className="countdown" aria-live="assertive">
+              <span className="countdown-number">{countdown}</span>
+              <span>Step out of the frame — capturing the empty scene</span>
+            </div>
+          )}
+          {stats?.vision?.background.status === 'capturing' && countdown === null && (
+            <div className="countdown">
+              <span>Hold still… capturing background</span>
+            </div>
           )}
           {status === 'starting' && <div className="stage-message">Starting camera…</div>}
           {problem && <CameraProblemView problem={problem} onRetry={retry} />}
         </div>
         <aside className="sidebar">
           <StatsPanel stats={status === 'live' ? stats : null} cameraLabel={activeLabel} wakeLockActive={wakeLockActive} />
+          <SegmentationPanel
+            settings={settings}
+            onChange={updateSettings}
+            background={stats?.vision?.background ?? null}
+            countdown={countdown}
+            onCaptureBackground={startBackgroundCountdown}
+            onClearBackground={() => pipeline.clearBackground()}
+            segmenterStatus={segmenterStatus}
+            roiEditing={roiEditing}
+            onToggleRoiEditing={() => setRoiEditing((on) => !on)}
+          />
           <SetupTips open={settings.showTips} onToggle={() => updateSettings({ showTips: !settings.showTips })} />
         </aside>
       </main>
     </div>
   );
+}
+
+function nextMaskView(view: MaskView): MaskView {
+  return MASK_VIEWS[(MASK_VIEWS.indexOf(view) + 1) % MASK_VIEWS.length] ?? 'silhouette';
 }
 
 interface ToggleButtonProps {

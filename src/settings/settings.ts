@@ -1,7 +1,29 @@
+import type { NormalizedRect } from '../vision/roi';
+
 /**
  * All user-tunable settings live in this one object. Defaults here; saved in localStorage.
- * Later phases add thresholds, smoothing window, marker size, etc.
  */
+
+export type MaskView = 'silhouette' | 'background' | 'person' | 'debug';
+export const MASK_VIEWS: readonly MaskView[] = ['silhouette', 'background', 'person', 'debug'];
+
+export interface SegmentationSettings {
+  /** Threshold in multiples of each pixel's own noise. */
+  sensitivity: number;
+  /** Lab distance below which a pixel always counts as background. */
+  minColorDistance: number;
+  /** Weight of lightness vs. color: lower ignores shadows more. */
+  lightnessWeight: number;
+  /** Open/close radius in processing pixels (640-wide frame). */
+  cleanupRadius: number;
+  /** Enclosed holes up to this fraction of the frame get filled. */
+  maxHoleFraction: number;
+  /** Add MediaPipe's person mask to the background-difference mask. */
+  usePersonMask: boolean;
+  /** Person-mask confidence above which a pixel is "person". */
+  personThreshold: number;
+}
+
 export interface Settings {
   /** Last chosen camera; null = pick the laptop camera automatically. */
   cameraDeviceId: string | null;
@@ -11,14 +33,45 @@ export interface Settings {
   showGuides: boolean;
   /** Setup tips panel open/closed. */
   showTips: boolean;
+  /** Mask overlay on/off. */
+  showMask: boolean;
+  /** Which mask the overlay shows. */
+  maskView: MaskView;
+  /** Region of interest in raw video coords (0..1); null = whole frame. */
+  roi: NormalizedRect | null;
+  segmentation: SegmentationSettings;
 }
+
+export const DEFAULT_SEGMENTATION: Readonly<SegmentationSettings> = Object.freeze({
+  sensitivity: 3.5,
+  minColorDistance: 10,
+  lightnessWeight: 0.4,
+  cleanupRadius: 2,
+  maxHoleFraction: 0.002,
+  usePersonMask: true,
+  personThreshold: 0.5,
+});
 
 export const DEFAULT_SETTINGS: Readonly<Settings> = Object.freeze({
   cameraDeviceId: null,
   mirror: true,
   showGuides: true,
   showTips: true,
+  showMask: true,
+  maskView: 'silhouette',
+  roi: null,
+  segmentation: DEFAULT_SEGMENTATION,
 });
+
+/** Allowed range for each numeric segmentation setting (also used by the sliders). */
+export const SEGMENTATION_RANGES = {
+  sensitivity: { min: 1.5, max: 8, step: 0.5 },
+  minColorDistance: { min: 3, max: 40, step: 1 },
+  lightnessWeight: { min: 0.1, max: 1, step: 0.05 },
+  cleanupRadius: { min: 0, max: 6, step: 1 },
+  maxHoleFraction: { min: 0, max: 0.02, step: 0.001 },
+  personThreshold: { min: 0.1, max: 0.9, step: 0.05 },
+} as const;
 
 export const SETTINGS_STORAGE_KEY = 'aerocam.settings.v1';
 
@@ -28,9 +81,42 @@ function isRecord(value: unknown): value is Record<string, unknown> {
   return typeof value === 'object' && value !== null && !Array.isArray(value);
 }
 
-/** Parse stored JSON; unknown or wrongly-typed fields fall back to defaults. */
+function readNumber(src: Record<string, unknown>, key: keyof typeof SEGMENTATION_RANGES, fallback: number): number {
+  const v = src[key];
+  const { min, max } = SEGMENTATION_RANGES[key];
+  return typeof v === 'number' && Number.isFinite(v) && v >= min && v <= max ? v : fallback;
+}
+
+function parseRoi(value: unknown): NormalizedRect | null {
+  if (!isRecord(value)) return null;
+  const { x, y, width, height } = value;
+  if (typeof x !== 'number' || typeof y !== 'number' || typeof width !== 'number' || typeof height !== 'number') {
+    return null;
+  }
+  const inUnit = (v: number) => Number.isFinite(v) && v >= 0 && v <= 1;
+  if (![x, y, width, height].every(inUnit) || width <= 0 || height <= 0 || x + width > 1.0001 || y + height > 1.0001) {
+    return null;
+  }
+  return { x, y, width, height };
+}
+
+function parseSegmentation(value: unknown): SegmentationSettings {
+  const d = DEFAULT_SEGMENTATION;
+  if (!isRecord(value)) return { ...d };
+  return {
+    sensitivity: readNumber(value, 'sensitivity', d.sensitivity),
+    minColorDistance: readNumber(value, 'minColorDistance', d.minColorDistance),
+    lightnessWeight: readNumber(value, 'lightnessWeight', d.lightnessWeight),
+    cleanupRadius: readNumber(value, 'cleanupRadius', d.cleanupRadius),
+    maxHoleFraction: readNumber(value, 'maxHoleFraction', d.maxHoleFraction),
+    usePersonMask: typeof value['usePersonMask'] === 'boolean' ? value['usePersonMask'] : d.usePersonMask,
+    personThreshold: readNumber(value, 'personThreshold', d.personThreshold),
+  };
+}
+
+/** Parse stored JSON; unknown, out-of-range or wrongly-typed fields fall back to defaults. */
 export function parseSettings(raw: string | null): Settings {
-  const settings: Settings = { ...DEFAULT_SETTINGS };
+  const settings: Settings = { ...DEFAULT_SETTINGS, segmentation: { ...DEFAULT_SEGMENTATION } };
   if (raw === null) return settings;
   let parsed: unknown;
   try {
@@ -45,6 +131,11 @@ export function parseSettings(raw: string | null): Settings {
   if (typeof parsed['mirror'] === 'boolean') settings.mirror = parsed['mirror'];
   if (typeof parsed['showGuides'] === 'boolean') settings.showGuides = parsed['showGuides'];
   if (typeof parsed['showTips'] === 'boolean') settings.showTips = parsed['showTips'];
+  if (typeof parsed['showMask'] === 'boolean') settings.showMask = parsed['showMask'];
+  const view = parsed['maskView'];
+  if (typeof view === 'string' && (MASK_VIEWS as readonly string[]).includes(view)) settings.maskView = view as MaskView;
+  settings.roi = parseRoi(parsed['roi']);
+  settings.segmentation = parseSegmentation(parsed['segmentation']);
   return settings;
 }
 
@@ -60,7 +151,7 @@ export function loadSettings(store: KeyValueStore | null = browserStorage()): Se
   try {
     return parseSettings(store?.getItem(SETTINGS_STORAGE_KEY) ?? null);
   } catch {
-    return { ...DEFAULT_SETTINGS };
+    return parseSettings(null);
   }
 }
 

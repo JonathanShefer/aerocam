@@ -1,0 +1,155 @@
+import type { LabImage } from './colorSpace';
+import type { Mask } from './maskOps';
+import type { PixelRect } from './roi';
+
+/**
+ * Clean plate of the empty scene: per-pixel mean Lab color plus per-pixel noise
+ * (variance across the captured frames) so the threshold adapts to noisy pixels.
+ */
+export interface BackgroundPlate {
+  width: number;
+  height: number;
+  L: Float32Array;
+  a: Float32Array;
+  b: Float32Array;
+  /** Variance of L across capture frames. */
+  varL: Float32Array;
+  /** Variance of a plus variance of b. */
+  varAB: Float32Array;
+  frameCount: number;
+}
+
+export class BackgroundPlateBuilder {
+  private readonly sum: Float64Array[];
+  private readonly sumSq: Float64Array[];
+  private frames = 0;
+
+  constructor(
+    readonly width: number,
+    readonly height: number,
+  ) {
+    const n = width * height;
+    this.sum = [new Float64Array(n), new Float64Array(n), new Float64Array(n)];
+    this.sumSq = [new Float64Array(n), new Float64Array(n), new Float64Array(n)];
+  }
+
+  get frameCount(): number {
+    return this.frames;
+  }
+
+  addFrame(lab: LabImage): void {
+    const channels = [lab.L, lab.a, lab.b];
+    for (let c = 0; c < 3; c++) {
+      const src = channels[c]!;
+      const s = this.sum[c]!;
+      const sq = this.sumSq[c]!;
+      for (let i = 0; i < src.length; i++) {
+        const v = src[i]!;
+        s[i]! += v;
+        sq[i]! += v * v;
+      }
+    }
+    this.frames++;
+  }
+
+  build(): BackgroundPlate {
+    if (this.frames === 0) throw new Error('No frames captured for the background');
+    const n = this.width * this.height;
+    const mean = [new Float32Array(n), new Float32Array(n), new Float32Array(n)];
+    const variance = [new Float32Array(n), new Float32Array(n), new Float32Array(n)];
+    for (let c = 0; c < 3; c++) {
+      const s = this.sum[c]!;
+      const sq = this.sumSq[c]!;
+      for (let i = 0; i < n; i++) {
+        const m = s[i]! / this.frames;
+        mean[c]![i] = m;
+        variance[c]![i] = Math.max(0, sq[i]! / this.frames - m * m);
+      }
+    }
+    const varAB = new Float32Array(n);
+    for (let i = 0; i < n; i++) varAB[i] = variance[1]![i]! + variance[2]![i]!;
+    return {
+      width: this.width,
+      height: this.height,
+      L: mean[0]!,
+      a: mean[1]!,
+      b: mean[2]!,
+      varL: variance[0]!,
+      varAB,
+      frameCount: this.frames,
+    };
+  }
+}
+
+export interface BackgroundDiffParams {
+  /** Threshold in multiples of each pixel's own noise. */
+  sensitivity: number;
+  /** Lab distance below which a pixel is always background. */
+  minColorDistance: number;
+  /** Weight of lightness vs. color (lower = shadows and exposure shifts matter less). */
+  lightnessWeight: number;
+}
+
+const SHIFT_MIN = -60;
+const SHIFT_BIN = 0.5;
+const SHIFT_BINS = 240;
+const SHIFT_SAMPLE_STEP = 4;
+
+/**
+ * Global lightness change vs. the plate (camera auto-exposure reacting to the rider):
+ * median of L − L_plate over the region. The rider covers less than half the frame,
+ * so the median follows the background.
+ */
+export function estimateExposureShift(lab: LabImage, plate: BackgroundPlate, roi: PixelRect): number {
+  const hist = new Uint32Array(SHIFT_BINS);
+  let total = 0;
+  const w = plate.width;
+  for (let y = roi.y0; y < roi.y1; y += SHIFT_SAMPLE_STEP) {
+    for (let x = roi.x0; x < roi.x1; x += SHIFT_SAMPLE_STEP) {
+      const i = y * w + x;
+      const bin = Math.floor((lab.L[i]! - plate.L[i]! - SHIFT_MIN) / SHIFT_BIN);
+      hist[bin < 0 ? 0 : bin >= SHIFT_BINS ? SHIFT_BINS - 1 : bin]!++;
+      total++;
+    }
+  }
+  if (total === 0) return 0;
+  const half = total / 2;
+  let acc = 0;
+  for (let bin = 0; bin < SHIFT_BINS; bin++) {
+    acc += hist[bin]!;
+    if (acc >= half) return SHIFT_MIN + (bin + 0.5) * SHIFT_BIN;
+  }
+  return 0;
+}
+
+/**
+ * Pixels that differ from the plate by more than max(minColorDistance, sensitivity × noise).
+ * Only pixels inside `roi` can be foreground. Returns the exposure shift that was removed.
+ */
+export function backgroundDifferenceMask(
+  lab: LabImage,
+  plate: BackgroundPlate,
+  params: BackgroundDiffParams,
+  roi: PixelRect,
+  out: Mask,
+): number {
+  out.fill(0);
+  const shift = estimateExposureShift(lab, plate, roi);
+  const wL = params.lightnessWeight;
+  const wL2 = wL * wL;
+  const k2 = params.sensitivity * params.sensitivity;
+  const min2 = params.minColorDistance * params.minColorDistance;
+  const w = plate.width;
+  for (let y = roi.y0; y < roi.y1; y++) {
+    for (let x = roi.x0; x < roi.x1; x++) {
+      const i = y * w + x;
+      const dL = (lab.L[i]! - plate.L[i]! - shift) * wL;
+      const da = lab.a[i]! - plate.a[i]!;
+      const db = lab.b[i]! - plate.b[i]!;
+      const dist2 = dL * dL + da * da + db * db;
+      const noise2 = k2 * (wL2 * plate.varL[i]! + plate.varAB[i]!);
+      out[i] = dist2 > (noise2 > min2 ? noise2 : min2) ? 1 : 0;
+    }
+  }
+  return shift;
+}
