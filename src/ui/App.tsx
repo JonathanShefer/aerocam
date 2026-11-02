@@ -81,9 +81,9 @@ export function App() {
   const settingsRef = useRef(settings);
   settingsRef.current = settings;
 
-  // Color theme: CSS tokens keyed on <html data-theme>.
+  // Color theme: CSS tokens keyed on <html data-aero-theme> (not data-theme: hosts like claude.ai set that one).
   useEffect(() => {
-    document.documentElement.dataset.theme = settings.theme;
+    document.documentElement.dataset.aeroTheme = settings.theme;
   }, [settings.theme]);
 
   // Saved positions (IndexedDB, this browser only).

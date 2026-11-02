@@ -1,5 +1,5 @@
 /*
- * Themes: every color comes from these tokens; <html data-theme="…"> picks the set.
+ * Themes: every color comes from these tokens; <html data-aero-theme="…"> picks the set.
  * Panels are frosted glass (blur + saturate) over a soft gradient, Apple-style.
  * Zone colors (green / yellow / red) are the same in every theme: they carry meaning.
  */
@@ -19,7 +19,7 @@
 }
 
 /* Midnight Tech: Warm Tech Blue's blues, at night. */
-:root[data-theme='midnight'] {
+:root[data-aero-theme='midnight'] {
   color-scheme: dark;
   --bg: #050914;
   --bg-image: radial-gradient(1200px 600px at 85% -10%, #16284a 0%, rgba(22, 40, 74, 0) 60%),
@@ -46,7 +46,7 @@
   --bad-ink: #f87171;
 }
 
-:root[data-theme='warm'] {
+:root[data-aero-theme='warm'] {
   color-scheme: light;
   --bg: #f7f9fc;
   --bg-image: radial-gradient(1200px 600px at 85% -10%, #dce8f7 0%, rgba(220, 232, 247, 0) 60%),
@@ -73,7 +73,7 @@
   --bad-ink: #b91c1c;
 }
 
-:root[data-theme='graphite'] {
+:root[data-aero-theme='graphite'] {
   color-scheme: dark;
   --bg: #0e0e10;
   --bg-image: radial-gradient(1200px 600px at 85% -10%, #2a2a2e 0%, rgba(42, 42, 46, 0) 60%),
@@ -100,7 +100,7 @@
   --bad-ink: #f87171;
 }
 
-:root[data-theme='arctic'] {
+:root[data-aero-theme='arctic'] {
   color-scheme: light;
   --bg: #f4f8fb;
   --bg-image: radial-gradient(1200px 600px at 85% -10%, #cdeaf7 0%, rgba(205, 234, 247, 0) 60%),
@@ -129,7 +129,7 @@
 
 /* Indigo Dusk (default, the user's pick). */
 :root,
-:root[data-theme='indigo'] {
+:root[data-aero-theme='indigo'] {
   color-scheme: dark;
   --bg: #0a0918;
   --bg-image: radial-gradient(1200px 600px at 85% -10%, #2b2766 0%, rgba(43, 39, 102, 0) 60%),
@@ -167,10 +167,20 @@ body,
   height: 100%;
 }
 
+/* Color and font set on body too: a host page may style body (claude.ai sets black text). */
 body {
   background: var(--bg);
   background-image: var(--bg-image);
   background-attachment: fixed;
+  color: var(--text);
+  font-family: -apple-system, BlinkMacSystemFont, 'SF Pro Text', 'Helvetica Neue', Inter, system-ui, sans-serif;
+  font-size: 16px;
+}
+
+input,
+select,
+textarea {
+  color: inherit;
 }
 
 button:focus-visible,
