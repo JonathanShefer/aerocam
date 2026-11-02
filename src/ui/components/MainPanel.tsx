@@ -1,9 +1,18 @@
-import type { ReactNode } from 'react';
+import { useState, type ReactNode } from 'react';
+import { SCALE_DRIFT_WARNING } from '../../calibration/scale';
+import { areaM2 } from '../../metrics/area';
 import type { TuningState } from '../../vision/autoTune';
 import type { BackgroundState } from '../../vision/pipeline';
+import type { UV } from '../../vision/roi';
+import { AreaChart } from './AreaChart';
 import type { VisionStats } from './CameraStage';
 
 const pxFormat = new Intl.NumberFormat('en-US', { maximumFractionDigits: 0 });
+
+export type RulerStep =
+  | { step: 'countdown'; secondsLeft: number }
+  | { step: 'picking'; points: UV[] }
+  | { step: 'length'; points: [UV, UV] };
 
 interface Props {
   vision: VisionStats | null;
@@ -17,11 +26,19 @@ interface Props {
   onRetune: () => void;
   onToggleRoiEditing: () => void;
   onClearRoi: () => void;
+  /** Manual (ruler) scale of this session, m per camera pixel. */
+  rulerScale: number | null;
+  ruler: RulerStep | null;
+  onStartRuler: () => void;
+  onCancelRuler: () => void;
+  onRulerLength: (lengthCm: number) => void;
+  onClearRuler: () => void;
+  onRecalibrate: () => void;
 }
 
-/** The one side panel while riding: the silhouette number, then three setup steps. */
+/** The one side panel while riding: the area number, then the setup steps. */
 export function MainPanel(props: Props) {
-  const { vision, countdown, autoTune, hasRoi, roiEditing } = props;
+  const { vision, countdown, autoTune, hasRoi, roiEditing, rulerScale } = props;
   const background: BackgroundState = vision?.background ?? { status: 'none' };
   const tuning = vision?.tuning ?? null;
   const backgroundReady = background.status === 'ready';
@@ -33,15 +50,14 @@ export function MainPanel(props: Props) {
   else if (tuning?.phase === 'checking-empty') captureLabel = 'Checking empty scene…';
 
   const tuned = backgroundReady && tuning?.phase === 'tuned';
+  const markerScale = vision?.marker.metersPerPixel ?? null;
+  const scale = rulerScale ?? markerScale;
 
   return (
     <aside className="sidebar panel main-panel">
       <section className="mp-section">
-        <span className="stat-label">Silhouette</span>
-        <span className="stat-value">{vision ? pxFormat.format(vision.silhouettePx) : '–'}</span>
-        <span className="stat-note">
-          {vision ? `pixels · ${(vision.coverage * 100).toFixed(1)}% of frame` : 'pixels'}
-        </span>
+        <AreaMetric vision={vision} metersPerPixel={scale} />
+        {vision && vision.history.length > 1 && <AreaChart points={vision.history} metersPerPixel={scale} />}
       </section>
 
       <section className="mp-section">
@@ -68,7 +84,11 @@ export function MainPanel(props: Props) {
             )}
           </Step>
 
-          <Step n={3} done={hasRoi} title="Ignore floor / trainer (optional)">
+          <Step n={3} done={scale !== null && props.ruler === null} title="Calibrate (every session)">
+            <CalibrationStatus {...props} />
+          </Step>
+
+          <Step n={4} done={hasRoi} title="Ignore floor / trainer (optional)">
             <div className="seg-row">
               <button className={`btn btn-toggle${roiEditing ? ' on' : ''}`} onClick={props.onToggleRoiEditing}>
                 {roiEditing ? 'Drag on the video…' : 'Draw area'} <kbd>R</kbd>
@@ -83,6 +103,122 @@ export function MainPanel(props: Props) {
         </ol>
       </section>
     </aside>
+  );
+}
+
+function AreaMetric({ vision, metersPerPixel }: { vision: VisionStats | null; metersPerPixel: number | null }) {
+  if (vision && metersPerPixel !== null) {
+    return (
+      <>
+        <span className="stat-label">Frontal area</span>
+        <span className="stat-value">
+          {areaM2(vision.smoothedPx, metersPerPixel).toFixed(3)}
+          <span className="stat-unit"> m²</span>
+        </span>
+        <span className="stat-note">
+          now {areaM2(vision.silhouettePx, metersPerPixel).toFixed(3)} m² · {pxFormat.format(vision.smoothedPx)} px · median
+        </span>
+      </>
+    );
+  }
+  return (
+    <>
+      <span className="stat-label">Silhouette</span>
+      <span className="stat-value">{vision ? pxFormat.format(vision.smoothedPx) : '–'}</span>
+      <span className="stat-note">
+        {vision ? `pixels · ${(vision.coverage * 100).toFixed(1)}% of frame · calibrate for m²` : 'pixels'}
+      </span>
+    </>
+  );
+}
+
+function CalibrationStatus(props: Props) {
+  const { vision, ruler, rulerScale } = props;
+  const [lengthCm, setLengthCm] = useState('30');
+
+  if (ruler?.step === 'countdown' || ruler?.step === 'picking') {
+    return (
+      <>
+        <p className="hint tone-warn">
+          {ruler.step === 'countdown' ? 'Get the ruler into position…' : 'Click both ends of the ruler on the frozen frame.'}
+        </p>
+        <button className="btn" onClick={props.onCancelRuler}>
+          Cancel
+        </button>
+      </>
+    );
+  }
+  if (ruler?.step === 'length') {
+    const value = Number(lengthCm);
+    return (
+      <form
+        className="seg-row"
+        onSubmit={(e) => {
+          e.preventDefault();
+          if (value > 0) props.onRulerLength(value);
+        }}
+      >
+        <label className="field-row">
+          Length
+          <input
+            className="field field-num"
+            type="number"
+            min="1"
+            step="0.1"
+            value={lengthCm}
+            onChange={(e) => setLengthCm(e.target.value)}
+            autoFocus
+          />
+          cm
+        </label>
+        <button className="btn btn-primary" type="submit" disabled={!(value > 0)}>
+          Set
+        </button>
+        <button className="btn" type="button" onClick={props.onCancelRuler}>
+          Cancel
+        </button>
+      </form>
+    );
+  }
+
+  const marker = vision?.marker ?? null;
+  const mm = (mPerPx: number) => `1 px = ${(mPerPx * 1000).toFixed(2)} mm`;
+  let status: ReactNode;
+  if (rulerScale !== null) {
+    status = <p className="hint tone-good">✓ Ruler · {mm(rulerScale)}</p>;
+  } else if (marker?.status === 'locked' && marker.metersPerPixel !== null) {
+    status = <p className="hint tone-good">✓ Marker found · {mm(marker.metersPerPixel)}</p>;
+  } else if (marker?.status === 'hidden' && marker.metersPerPixel !== null) {
+    status = <p className="hint">Marker hidden — keeping {mm(marker.metersPerPixel)}</p>;
+  } else {
+    status = <p className="hint">Looking for the marker on the bike… or use a ruler.</p>;
+  }
+  const drifted = rulerScale === null && marker !== null && Math.abs(marker.drift) > SCALE_DRIFT_WARNING;
+
+  return (
+    <>
+      {status}
+      {drifted && (
+        <p className="hint tone-bad">
+          ⚠ Scale changed {(marker.drift * 100).toFixed(1)}% — camera moved? Recapture the background and recalibrate.
+        </p>
+      )}
+      <div className="seg-row">
+        {rulerScale !== null ? (
+          <button className="btn" onClick={props.onClearRuler}>
+            Use marker
+          </button>
+        ) : (
+          <button className="btn" onClick={props.onStartRuler}>
+            Use a ruler
+          </button>
+        )}
+        <button className="btn" onClick={props.onRecalibrate}>
+          Recalibrate
+        </button>
+      </div>
+      <p className="hint">Changes in % within one session don't depend on calibration.</p>
+    </>
   );
 }
 

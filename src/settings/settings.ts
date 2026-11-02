@@ -40,6 +40,10 @@ export interface Settings {
   /** Region of interest in raw video coords (0..1); null = whole frame. */
   roi: NormalizedRect | null;
   segmentation: SegmentationSettings;
+  /** Black square of the printed ArUco marker, measured with a ruler (cm). */
+  markerSizeCm: number;
+  /** Rolling-median window for the area (s). */
+  smoothingSeconds: number;
 }
 
 export const DEFAULT_SEGMENTATION: Readonly<SegmentationSettings> = Object.freeze({
@@ -61,7 +65,15 @@ export const DEFAULT_SETTINGS: Readonly<Settings> = Object.freeze({
   maskView: 'silhouette',
   roi: null,
   segmentation: DEFAULT_SEGMENTATION,
+  markerSizeCm: 10,
+  smoothingSeconds: 3,
 });
+
+/** Allowed range for the calibration / smoothing numbers. */
+export const MEASUREMENT_RANGES = {
+  markerSizeCm: { min: 2, max: 40, step: 0.1 },
+  smoothingSeconds: { min: 0.5, max: 10, step: 0.5 },
+} as const;
 
 /** Allowed range for each numeric segmentation setting (also used by the sliders). */
 export const SEGMENTATION_RANGES = {
@@ -136,6 +148,11 @@ export function parseSettings(raw: string | null): Settings {
   if (typeof view === 'string' && (MASK_VIEWS as readonly string[]).includes(view)) settings.maskView = view as MaskView;
   settings.roi = parseRoi(parsed['roi']);
   settings.segmentation = parseSegmentation(parsed['segmentation']);
+  for (const key of ['markerSizeCm', 'smoothingSeconds'] as const) {
+    const v = parsed[key];
+    const { min, max } = MEASUREMENT_RANGES[key];
+    if (typeof v === 'number' && Number.isFinite(v) && v >= min && v <= max) settings[key] = v;
+  }
   return settings;
 }
 

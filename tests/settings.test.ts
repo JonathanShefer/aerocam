@@ -84,6 +84,15 @@ describe('settings', () => {
     expect(backToAuto(manual)).toEqual({ ...DEFAULT_SEGMENTATION, usePersonMask: false, personThreshold: 0.7 });
   });
 
+  it('keeps a valid marker size and smoothing window, rejects nonsense', () => {
+    const ok = parseSettings(JSON.stringify({ markerSizeCm: 9.8, smoothingSeconds: 5 }));
+    expect(ok.markerSizeCm).toBe(9.8);
+    expect(ok.smoothingSeconds).toBe(5);
+    const bad = parseSettings(JSON.stringify({ markerSizeCm: 0, smoothingSeconds: 'x' }));
+    expect(bad.markerSizeCm).toBe(10);
+    expect(bad.smoothingSeconds).toBe(3);
+  });
+
   it('works with no storage at all', () => {
     expect(loadSettings(null)).toEqual(DEFAULT_SETTINGS);
     expect(() => saveSettings(DEFAULT_SETTINGS, null)).not.toThrow();

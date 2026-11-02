@@ -140,7 +140,10 @@ the user confirms works.
   the print). meters-per-pixel = side_cm / mean side in px, median over 2 s. Show found/lost and scale.
   Warn if scale drifts > 2% within a session (camera bumped).
 - Manual fallback: freeze a frame, click both ends of a ruler held in the rider's plane, type length.
-- `A = silhouette_px * (m_per_px)^2`. Save calibration.
+- `A = silhouette_px * (m_per_px)^2`. **Calibration is per session (user decision 2026-11-02):** every
+  app start calibrates again (marker found automatically, or ruler). The scale is never saved or
+  reused across sessions; only the marker size setting persists. Later, store the session's scale
+  with the session record (phase 5).
 - Rolling median smoothing (default 3 s); show raw and smoothed A on a live mini-chart.
 - Display A in m² with 3 decimals. State in the UI that relative % within one session does not
   depend on calibration.
@@ -268,10 +271,35 @@ moving a slider shows "Manual", Back to auto returns to auto.
 - [x] Phase 1 — Scaffold and camera screen
 - [x] Phase 2 — Segmentation
 - [x] Phase 2.1 — Simple UI + auto-tune (**bike check still pending**, see §6b)
-- [ ] Phase 3 — Calibration and smoothing
+- [x] Phase 3 — Calibration and smoothing (**live camera + bike check still pending**, see §7a)
 - [ ] Phase 4 — Stay-in-the-green screen
 - [ ] Phase 5 — Sessions and history
 - [ ] Phase 6 — Pose cues
 - [ ] Phase 7 — CdA / watts model
 - [ ] Phase 8 — Sensors
 - [ ] Phase 9 — Validation
+
+## 7a. Phase 3 notes (committed 2026-11-02 without a live check — user away)
+
+Done (typecheck + 125 tests pass; checked in the browser without a camera):
+- `src/calibration/`: `arucoDictionary.ts` (DICT_4X4_50 = first 50 codes of OpenCV 4×4),
+  `markerDetector.ts` (js-aruco2 wrapper, ≤1 bit error), `markerViews.ts` (search: full frame 1×
+  then 4 overlapping quarters at 2×, because js-aruco2 misses markers < ~42 px; tracking crop
+  enlarged so the marker is ≥ 80 px; +1 px edge correction — corners sit on edge-pixel centers),
+  `markerTracker.ts` (DOM, 10 Hz tracking / 2 Hz search), `scale.ts` (median over 2 s, locked /
+  hidden / searching, drift vs. first lock, ruler scale), `markerPrint.ts` (true-size SVG + print page).
+- `src/metrics/`: `smoothing.ts` (RollingMedian), `areaTracker.ts` (smoothed px + 60 s history),
+  `areaM2()` in `area.ts`.
+- UI: big "Frontal area m²" (3 decimals, smoothed) once calibrated, else pixels; live mini-chart (raw
+  grey, smoothed green); step 3 "Calibrate (every session)" with marker status, drift warning, Use a
+  ruler (5 s countdown → frozen frame → click both ends → type length), Recalibrate; drawer section
+  Calibration (marker size, Print marker, smoothing seconds) and marker diagnostics.
+- Settings: `markerSizeCm` (10), `smoothingSeconds` (3).
+- Dev tool: browser console → `logs/browser-console.log` (read it instead of asking the user).
+
+Verified in the browser with the printed-marker SVG drawn on a canvas: found down to 30 px,
+side within ±0.5 px (< 1%).
+
+Still to do: live check with the camera (Safari / Chrome) — ruler flow, chart, drawer; then the
+user prints the marker and checks on the bike (marker found, cardboard of known area within a few %).
+Suggest a 14 cm marker (still fits A4 with its white margin) — bigger is more precise.

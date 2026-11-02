@@ -1,7 +1,7 @@
-import type { ReactNode } from 'react';
+import { useEffect, useState, type ReactNode } from 'react';
 import type { CameraDevice } from '../../camera/devices';
 import { IDEAL_FPS, IDEAL_HEIGHT, IDEAL_WIDTH } from '../../camera/openCamera';
-import { MASK_VIEWS, SEGMENTATION_RANGES, type MaskView, type SegmentationSettings, type Settings } from '../../settings/settings';
+import { MASK_VIEWS, MEASUREMENT_RANGES, SEGMENTATION_RANGES, type MaskView, type SegmentationSettings, type Settings } from '../../settings/settings';
 import type { StageStats } from './CameraStage';
 
 export type SegmenterStatus = 'loading' | 'ready' | 'failed';
@@ -32,6 +32,7 @@ interface Props {
   wakeLockActive: boolean;
   segmenterStatus: SegmenterStatus;
   onBackToAuto: () => void;
+  onPrintMarker: () => void;
   onClose: () => void;
 }
 
@@ -149,6 +150,34 @@ export function SettingsDrawer(props: Props) {
         />
       </Section>
 
+      <Section title="Calibration">
+        <p className="hint">
+          Print the ArUco marker (DICT_4X4_50, id 0), measure its black square and tape it to the front of the bike facing
+          the camera. It is found automatically every session.
+        </p>
+        <div className="seg-row">
+          <label className="field-row">
+            Marker size
+            <NumberField
+              value={settings.markerSizeCm}
+              range={MEASUREMENT_RANGES.markerSizeCm}
+              onCommit={(v) => onChange({ markerSizeCm: v })}
+            />
+            cm
+          </label>
+          <button className="btn" onClick={props.onPrintMarker}>
+            Print marker
+          </button>
+        </div>
+        <Slider
+          label="Smoothing (rolling median, s)"
+          value={settings.smoothingSeconds}
+          range={MEASUREMENT_RANGES.smoothingSeconds}
+          decimals={1}
+          onChange={(v) => onChange({ smoothingSeconds: v })}
+        />
+      </Section>
+
       <Section title="Diagnostics">
         <dl className="stat-list">
           <dt>Resolution</dt>
@@ -163,6 +192,12 @@ export function SettingsDrawer(props: Props) {
           <dd className={vision ? fpsTone(vision.processingFps) : ''}>{vision ? vision.processingFps.toFixed(1) : '–'}</dd>
           <dt>Processing</dt>
           <dd>{vision ? `${vision.processingWidth} × ${vision.processingHeight} · ${vision.processingMs.toFixed(1)} ms` : '–'}</dd>
+          <dt>Marker</dt>
+          <dd>
+            {vision?.marker.sidePx != null
+              ? `${vision.marker.status} · ${vision.marker.sidePx.toFixed(1)} px · ${vision.marker.detectMs.toFixed(1)} ms`
+              : (vision?.marker.status ?? '–')}
+          </dd>
           <dt>Exposure shift</dt>
           <dd>{vision?.background.status === 'ready' ? vision.exposureShift.toFixed(1) : '–'}</dd>
           <dt>Camera</dt>
@@ -239,5 +274,37 @@ function Slider({ label, value, range, decimals, onChange }: SliderProps) {
         onChange={(e) => onChange(Number(e.target.value))}
       />
     </label>
+  );
+}
+
+interface NumberFieldProps {
+  value: number;
+  range: { min: number; max: number; step: number };
+  onCommit: (value: number) => void;
+}
+
+/** Number input that commits on blur / Enter, so half-typed values are not rejected mid-typing. */
+function NumberField({ value, range, onCommit }: NumberFieldProps) {
+  const [text, setText] = useState(String(value));
+  useEffect(() => setText(String(value)), [value]);
+  const commit = () => {
+    const v = Number(text);
+    if (text.trim() !== '' && v >= range.min && v <= range.max) onCommit(v);
+    else setText(String(value));
+  };
+  return (
+    <input
+      className="field field-num"
+      type="number"
+      min={range.min}
+      max={range.max}
+      step={range.step}
+      value={text}
+      onChange={(e) => setText(e.target.value)}
+      onBlur={commit}
+      onKeyDown={(e) => {
+        if (e.key === 'Enter') commit();
+      }}
+    />
   );
 }

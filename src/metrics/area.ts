@@ -19,3 +19,8 @@ export function frameCoverage(silhouettePx: number, width: number, height: numbe
   const total = width * height;
   return total > 0 ? silhouettePx / total : 0;
 }
+
+/** Frontal area A (m²) from silhouette pixels at camera resolution and the calibrated scale. */
+export function areaM2(cameraPx: number, metersPerPixel: number): number {
+  return cameraPx * metersPerPixel * metersPerPixel;
+}

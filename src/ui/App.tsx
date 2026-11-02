@@ -1,10 +1,13 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { listCameras, pickDefaultCamera, type CameraDevice } from '../camera/devices';
 import { ScreenWakeLock } from '../camera/wakeLock';
+import { markerPrintPage } from '../calibration/markerPrint';
+import { rulerMetersPerPixel } from '../calibration/scale';
 import { backToAuto, MASK_VIEWS, withTuning, type MaskView } from '../settings/settings';
+import type { UV } from '../vision/roi';
 import { CameraProblemView } from './components/CameraProblemView';
 import { CameraStage, type StageStats } from './components/CameraStage';
-import { MainPanel } from './components/MainPanel';
+import { MainPanel, type RulerStep } from './components/MainPanel';
 import { SettingsDrawer, type SegmenterStatus } from './components/SettingsDrawer';
 import { useCamera } from './useCamera';
 import { useSettings } from './useSettings';
@@ -13,6 +16,14 @@ import { VisionPipeline } from '../vision/pipeline';
 
 /** Seconds to step out of frame before the clean plate is captured. */
 const BACKGROUND_COUNTDOWN_S = 10;
+/** Seconds to get the ruler into the rider's plane before the frame freezes. */
+const RULER_COUNTDOWN_S = 5;
+
+function openMarkerPrintPage(sideCm: number): void {
+  const url = URL.createObjectURL(new Blob([markerPrintPage(sideCm)], { type: 'text/html' }));
+  window.open(url, '_blank');
+  window.setTimeout(() => URL.revokeObjectURL(url), 60_000);
+}
 
 function toggleFullscreen(): void {
   if (document.fullscreenElement) void document.exitFullscreen();
@@ -32,6 +43,10 @@ export function App() {
   const [countdown, setCountdown] = useState<number | null>(null);
   const [roiEditing, setRoiEditing] = useState(false);
   const [settingsOpen, setSettingsOpen] = useState(false);
+  // Calibration is per session: none of this is saved; every app start calibrates again.
+  const [calibrationEpoch, setCalibrationEpoch] = useState(0);
+  const [ruler, setRuler] = useState<RulerStep | null>(null);
+  const [rulerScale, setRulerScale] = useState<number | null>(null);
   const settingsRef = useRef(settings);
   settingsRef.current = settings;
 
@@ -75,6 +90,33 @@ export function App() {
   const startBackgroundCountdown = useCallback(() => {
     setCountdown((c) => c ?? BACKGROUND_COUNTDOWN_S);
   }, []);
+
+  // Ruler countdown, then the frame freezes for clicking both ends.
+  useEffect(() => {
+    if (ruler?.step !== 'countdown') return;
+    if (ruler.secondsLeft === 0) {
+      setRuler({ step: 'picking', points: [] });
+      return;
+    }
+    const t = window.setTimeout(() => setRuler({ step: 'countdown', secondsLeft: ruler.secondsLeft - 1 }), 1000);
+    return () => window.clearTimeout(t);
+  }, [ruler]);
+
+  const addRulerPoint = useCallback((point: UV) => {
+    setRuler((r) => {
+      if (r?.step !== 'picking') return r;
+      const [first] = r.points;
+      return first ? { step: 'length', points: [first, point] } : { step: 'picking', points: [point] };
+    });
+  }, []);
+
+  const setRulerLength = (lengthCm: number) => {
+    if (ruler?.step !== 'length' || !stats || stats.width === 0) return;
+    const scale = rulerMetersPerPixel(ruler.points[0], ruler.points[1], stats.width, stats.height, lengthCm / 100);
+    if (scale === null) return;
+    setRulerScale(scale);
+    setRuler(null);
+  };
 
   // Apply each finished tuning result, unless the rider switched to manual sliders.
   useEffect(() => {
@@ -141,6 +183,7 @@ export function App() {
       if (e.key === 'Escape') {
         setRoiEditing(false);
         setSettingsOpen(false);
+        setRuler(null);
         return;
       }
       const target = e.target;
@@ -206,6 +249,13 @@ export function App() {
                 setRoiEditing(false);
               }}
               onStats={setStats}
+              markerSizeCm={settings.markerSizeCm}
+              smoothingSeconds={settings.smoothingSeconds}
+              calibrationEpoch={calibrationEpoch}
+              frozen={ruler !== null && ruler.step !== 'countdown'}
+              rulerPicking={ruler?.step === 'picking'}
+              rulerPoints={ruler && ruler.step !== 'countdown' ? ruler.points : []}
+              onRulerPoint={addRulerPoint}
             />
           )}
           {countdown !== null && (
@@ -220,6 +270,17 @@ export function App() {
                 <span>Stay out of view… capturing the empty scene</span>
               </div>
             )}
+          {ruler?.step === 'countdown' && (
+            <div className="countdown" aria-live="assertive">
+              <span className="countdown-number">{ruler.secondsLeft}</span>
+              <span>Hold the ruler level, across the rider's plane (e.g. on the handlebars)</span>
+            </div>
+          )}
+          {ruler?.step === 'picking' && (
+            <div className="countdown">
+              <span>Frozen — click {ruler.points.length === 0 ? 'one end' : 'the other end'} of the ruler</span>
+            </div>
+          )}
           {status === 'starting' && <div className="stage-message">Starting camera…</div>}
           {problem && <CameraProblemView problem={problem} onRetry={retry} />}
         </div>
@@ -234,6 +295,16 @@ export function App() {
           onRetune={returnToAuto}
           onToggleRoiEditing={() => setRoiEditing((on) => !on)}
           onClearRoi={() => updateSettings({ roi: null })}
+          rulerScale={rulerScale}
+          ruler={ruler}
+          onStartRuler={() => setRuler({ step: 'countdown', secondsLeft: RULER_COUNTDOWN_S })}
+          onCancelRuler={() => setRuler(null)}
+          onRulerLength={setRulerLength}
+          onClearRuler={() => setRulerScale(null)}
+          onRecalibrate={() => {
+            setRulerScale(null);
+            setCalibrationEpoch((n) => n + 1);
+          }}
         />
         {settingsOpen && (
           <SettingsDrawer
@@ -246,6 +317,7 @@ export function App() {
             wakeLockActive={wakeLockActive}
             segmenterStatus={segmenterStatus}
             onBackToAuto={returnToAuto}
+            onPrintMarker={() => openMarkerPrintPage(settings.markerSizeCm)}
             onClose={() => setSettingsOpen(false)}
           />
         )}
