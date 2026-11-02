@@ -8,6 +8,8 @@ export type MaskView = 'silhouette' | 'background' | 'person' | 'debug';
 export const MASK_VIEWS: readonly MaskView[] = ['silhouette', 'background', 'person', 'debug'];
 
 export interface SegmentationSettings {
+  /** Tune lightness weight and min color difference from the image; off once a slider is moved. */
+  autoTune: boolean;
   /** Threshold in multiples of each pixel's own noise. */
   sensitivity: number;
   /** Lab distance below which a pixel always counts as background. */
@@ -31,8 +33,6 @@ export interface Settings {
   mirror: boolean;
   /** Framing guide overlay on/off. */
   showGuides: boolean;
-  /** Setup tips panel open/closed. */
-  showTips: boolean;
   /** Mask overlay on/off. */
   showMask: boolean;
   /** Which mask the overlay shows. */
@@ -43,6 +43,7 @@ export interface Settings {
 }
 
 export const DEFAULT_SEGMENTATION: Readonly<SegmentationSettings> = Object.freeze({
+  autoTune: true,
   sensitivity: 3.5,
   minColorDistance: 10,
   lightnessWeight: 0.4,
@@ -56,7 +57,6 @@ export const DEFAULT_SETTINGS: Readonly<Settings> = Object.freeze({
   cameraDeviceId: null,
   mirror: true,
   showGuides: true,
-  showTips: true,
   showMask: true,
   maskView: 'silhouette',
   roi: null,
@@ -104,6 +104,7 @@ function parseSegmentation(value: unknown): SegmentationSettings {
   const d = DEFAULT_SEGMENTATION;
   if (!isRecord(value)) return { ...d };
   return {
+    autoTune: typeof value['autoTune'] === 'boolean' ? value['autoTune'] : d.autoTune,
     sensitivity: readNumber(value, 'sensitivity', d.sensitivity),
     minColorDistance: readNumber(value, 'minColorDistance', d.minColorDistance),
     lightnessWeight: readNumber(value, 'lightnessWeight', d.lightnessWeight),
@@ -130,7 +131,6 @@ export function parseSettings(raw: string | null): Settings {
   if (typeof id === 'string' && id.length > 0) settings.cameraDeviceId = id;
   if (typeof parsed['mirror'] === 'boolean') settings.mirror = parsed['mirror'];
   if (typeof parsed['showGuides'] === 'boolean') settings.showGuides = parsed['showGuides'];
-  if (typeof parsed['showTips'] === 'boolean') settings.showTips = parsed['showTips'];
   if (typeof parsed['showMask'] === 'boolean') settings.showMask = parsed['showMask'];
   const view = parsed['maskView'];
   if (typeof view === 'string' && (MASK_VIEWS as readonly string[]).includes(view)) settings.maskView = view as MaskView;
@@ -161,4 +161,23 @@ export function saveSettings(settings: Settings, store: KeyValueStore | null = b
   } catch {
     // Storage full or blocked: settings just won't persist.
   }
+}
+
+/** Apply a tuning result: rounded to slider precision and kept inside the slider range. */
+export function withTuning(
+  seg: SegmentationSettings,
+  tuned: { lightnessWeight: number; minColorDistance: number },
+): SegmentationSettings {
+  const clamp = (key: 'lightnessWeight' | 'minColorDistance', v: number) =>
+    Math.min(SEGMENTATION_RANGES[key].max, Math.max(SEGMENTATION_RANGES[key].min, v));
+  return {
+    ...seg,
+    lightnessWeight: clamp('lightnessWeight', Math.round(tuned.lightnessWeight * 100) / 100),
+    minColorDistance: clamp('minColorDistance', Math.round(tuned.minColorDistance * 10) / 10),
+  };
+}
+
+/** Back to automatic: auto-tune on, manual sliders at defaults, AI person choices kept. */
+export function backToAuto(seg: SegmentationSettings): SegmentationSettings {
+  return { ...DEFAULT_SEGMENTATION, usePersonMask: seg.usePersonMask, personThreshold: seg.personThreshold };
 }

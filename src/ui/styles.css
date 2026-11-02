@@ -66,16 +66,6 @@ body,
   box-shadow: 0 0 12px var(--accent);
 }
 
-.camera-picker select {
-  background: #0f1216;
-  color: var(--text);
-  border: 1px solid var(--panel-edge);
-  border-radius: 10px;
-  padding: 8px 10px;
-  font-size: 14px;
-  max-width: 320px;
-}
-
 .toolbar {
   margin-left: auto;
   display: flex;
@@ -221,13 +211,6 @@ video.stage-layer {
   overflow-y: auto;
 }
 
-.stats {
-  padding: 16px 18px;
-  display: flex;
-  flex-direction: column;
-  gap: 14px;
-}
-
 .stat {
   display: flex;
   flex-direction: column;
@@ -287,22 +270,8 @@ video.stage-layer {
   color: var(--bad);
 }
 
-.tips {
-  padding: 14px 18px;
-}
-
-.tips-header {
-  all: unset;
-  display: flex;
-  justify-content: space-between;
-  width: 100%;
-  cursor: pointer;
-  font-weight: 700;
-  font-size: 15px;
-}
-
-.tips ul {
-  margin: 10px 0 0;
+.tip-list {
+  margin: 0;
   padding-left: 18px;
   line-height: 1.5;
   font-size: 14px;
@@ -365,22 +334,9 @@ video.stage-layer {
   font-variant-numeric: tabular-nums;
 }
 
-.stat-pair {
-  display: grid;
-  grid-template-columns: 1fr 1fr;
-  gap: 12px;
-}
-
 .panel-title {
   margin: 0 0 12px;
   font-size: 15px;
-}
-
-.seg {
-  padding: 14px 18px;
-  display: flex;
-  flex-direction: column;
-  gap: 10px;
 }
 
 .seg-row {
@@ -390,7 +346,7 @@ video.stage-layer {
   flex-wrap: wrap;
 }
 
-.seg select {
+.field {
   flex: 1;
   min-width: 0;
   background: #0f1216;
@@ -503,4 +459,136 @@ video.stage-layer {
 
 .slider input {
   accent-color: var(--accent);
+}
+
+/* Phase 2.1: main panel + settings drawer */
+.main {
+  position: relative;
+}
+
+.main-panel {
+  padding: 18px;
+  gap: 18px;
+}
+
+.mp-section {
+  display: flex;
+  flex-direction: column;
+}
+
+.mp-section + .mp-section {
+  border-top: 1px solid var(--panel-edge);
+  padding-top: 16px;
+}
+
+.steps {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 16px;
+}
+
+.step {
+  display: flex;
+  gap: 12px;
+}
+
+.step-num {
+  flex-shrink: 0;
+  width: 28px;
+  height: 28px;
+  border-radius: 50%;
+  display: grid;
+  place-items: center;
+  font-weight: 800;
+  font-size: 14px;
+  background: #1d232b;
+  border: 1px solid var(--panel-edge);
+  color: var(--muted);
+}
+
+.step.done .step-num {
+  background: var(--accent);
+  border-color: var(--accent);
+  color: #052e1f;
+}
+
+.step-body {
+  flex: 1;
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  align-items: flex-start;
+}
+
+.step-body .btn-block {
+  flex: none;
+  align-self: stretch;
+}
+
+.step-title {
+  font-weight: 700;
+  font-size: 15px;
+  line-height: 28px;
+}
+
+.drawer {
+  position: absolute;
+  top: 0;
+  right: 0;
+  bottom: 0;
+  width: 360px;
+  max-width: 100%;
+  overflow-y: auto;
+  z-index: 10;
+  background: #101318;
+  box-shadow: -12px 0 32px rgba(0, 0, 0, 0.5);
+  padding: 4px 18px 18px;
+}
+
+.drawer-head {
+  position: sticky;
+  top: 0;
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  padding: 12px 0;
+  background: inherit;
+}
+
+.drawer-head h2 {
+  margin: 0;
+  font-size: 18px;
+}
+
+.drawer-section {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  padding: 14px 0;
+  border-top: 1px solid var(--panel-edge);
+}
+
+.drawer-section .panel-title {
+  margin: 0;
+  font-size: 12px;
+  letter-spacing: 0.08em;
+  text-transform: uppercase;
+  color: var(--muted);
+}
+
+.field-row {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  font-size: 14px;
+}
+
+.badge-inline {
+  font-size: 13px;
+  font-weight: 700;
+  margin-right: auto;
 }

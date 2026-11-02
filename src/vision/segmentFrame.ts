@@ -52,6 +52,29 @@ export interface SegmentationOutput {
 }
 
 /**
+ * Background difference after cleanup (open/close, largest blob, small holes filled), written to
+ * `buf.background`. Returns the exposure shift that was removed.
+ */
+export function cleanBackgroundMask(
+  lab: LabImage,
+  plate: BackgroundPlate,
+  params: SegmentationParams,
+  roi: PixelRect,
+  buf: SegmentationBuffers,
+): number {
+  const { width, height } = buf;
+  const maxHole = Math.round(params.maxHoleFraction * width * height);
+  const r = Math.round(params.cleanupRadius);
+  const background = buf.background;
+  const exposureShift = backgroundDifferenceMask(lab, plate, params, roi, background);
+  openMask(background, width, height, r, buf.tmpA, buf.tmpB);
+  closeMask(background, width, height, r, buf.tmpA, buf.tmpB);
+  keepLargestComponent(background, width, height, buf.visited, buf.queue);
+  fillSmallHoles(background, width, height, maxHole, buf.visited, buf.queue);
+  return exposureShift;
+}
+
+/**
  * capture → segment: background difference (cleaned, largest blob) ∪ person mask, inside the ROI.
  * `lab` is the frame in Lab (needed only with a plate); `personMask` is already at buffer size.
  */
@@ -65,17 +88,12 @@ export function segmentFrame(
 ): SegmentationOutput {
   const { width, height } = buf;
   const maxHole = Math.round(params.maxHoleFraction * width * height);
-  const r = Math.round(params.cleanupRadius);
   let exposureShift = 0;
   let background: Mask | null = null;
 
   if (lab !== null && plate !== null && plate.width === width && plate.height === height) {
     background = buf.background;
-    exposureShift = backgroundDifferenceMask(lab, plate, params, roi, background);
-    openMask(background, width, height, r, buf.tmpA, buf.tmpB);
-    closeMask(background, width, height, r, buf.tmpA, buf.tmpB);
-    keepLargestComponent(background, width, height, buf.visited, buf.queue);
-    fillSmallHoles(background, width, height, maxHole, buf.visited, buf.queue);
+    exposureShift = cleanBackgroundMask(lab, plate, params, roi, buf);
   }
 
   let person: Mask | null = null;

@@ -219,10 +219,55 @@ within a few percent.
 
 ---
 
+## 6a. UI principles (user feedback, 2026-11-02)
+
+The app must be **simple for regular riders**, not a dev tool.
+
+- **Main screen = only what matters while riding.** Big video, plus ONE tidy side panel split
+  into clear sections — never many small scattered panels.
+  - Top section: the **silhouette pixel count**, big (later: A in m², delta vs target). This is the
+    number CdA and "holding the tuck" are judged by, so it always stays visible.
+  - Setup section: short, plain-language numbered steps with one button each:
+    1. Clear the scene (bike off the trainer, step out of view) → **Capture background** (10 s countdown, key B).
+    2. Get on the bike → the app **tunes itself** (status: waiting / tuning / ✓ tuned, Re-tune button).
+    3. Optional: mark the area to ignore floor/trainer → **Draw area** (key R) / Clear.
+- **⚙ Settings button (like Zwift)** opens a drawer with sections; technical stuff lives only there:
+  - Camera: camera picker + rescan, mirror, guides.
+  - Display: show mask, mask view (silhouette / background / AI person / debug + legend).
+  - Detection (manual tuning, "room to play"): auto-tune on/off + Re-tune; the sliders. Moving a
+    slider switches to manual; one button returns to auto.
+  - Diagnostics: resolution, camera FPS, processed FPS, processing ms, exposure shift, camera name,
+    screen awake.
+  - Help: setup tips and keyboard keys.
+- Top bar: brand, Full screen, ⚙ Settings. Keys still work (F, G, M, B, R, V, Esc).
+- **Segmentation should optimize itself from the image** — the user should not need the sliders.
+- Later phases (4–5) must analyze **how long and how well the tuck is held** vs the tested target
+  (time in green, streaks, drift) — the user cares about this a lot.
+
+## 6b. Phase 2.1 notes — simple UI + auto-tune
+
+Auto-tune (pure TS, `src/vision/autoTune.ts`, `AutoTuner`): idle → checking-empty → waiting-for-rider →
+tuning → tuned.
+1. **Empty scene check** — 15 empty frames after the 30-frame clean plate. Per lightness weight
+   [0.25, 0.4, 0.6, 0.8]: `minColorDistance` = 99.9th percentile of empty-scene Lab distance × 1.15
+   (clamped 3–40). Weight 0.4 + its floor is applied right away.
+2. **Rider present** — AI person mask ≥ 2% of the frame for 15 frames, then each candidate is scored
+   round-robin for 8 rounds: score = recall − 4 × falsePositive (outside `riderZone`). Best wins.
+   No person mask → stops after stage 1.
+Segmentation is skipped while the plate is captured and the empty scene is checked. Results are
+applied only while `segmentation.autoTune` is on; moving a slider switches to manual, "Back to auto" /
+"Re-tune" resets the sliders and tunes again.
+
+**⚠ Not yet checked on the bike** (user had no bike access on 2026-11-02, committed anyway). Before
+relying on the mask in phase 4, check: capture background → status goes waiting → tuning → ✓ tuned
+once the rider gets on; the mask wraps rider + bike with no holes and does not grab the background;
+moving a slider shows "Manual", Back to auto returns to auto.
+
 ## 7. Status
 
 - [x] Phase 1 — Scaffold and camera screen
 - [x] Phase 2 — Segmentation
+- [x] Phase 2.1 — Simple UI + auto-tune (**bike check still pending**, see §6b)
 - [ ] Phase 3 — Calibration and smoothing
 - [ ] Phase 4 — Stay-in-the-green screen
 - [ ] Phase 5 — Sessions and history

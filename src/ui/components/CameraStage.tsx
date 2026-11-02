@@ -3,6 +3,7 @@ import { FpsMeter } from '../../camera/fpsMeter';
 import { watchVideoFrames } from '../../camera/videoFrames';
 import { toCameraPixels, frameCoverage } from '../../metrics/area';
 import type { MaskView } from '../../settings/settings';
+import type { TuningState } from '../../vision/autoTune';
 import type { BackgroundState, PipelineParams, VisionPipeline } from '../../vision/pipeline';
 import { isUsableRoi, pointerToVideoUV, rectFromPoints, roiToPixels, type NormalizedRect, type UV } from '../../vision/roi';
 import { computeFramingGuide } from '../guides/framingGuide';
@@ -22,6 +23,7 @@ export interface VisionStats {
   exposureShift: number;
   personMaskActive: boolean;
   background: BackgroundState;
+  tuning: TuningState;
 }
 
 export interface StageStats {
@@ -126,12 +128,15 @@ export function CameraStage(props: Props) {
         exposureShift: frame.exposureShift,
         personMaskActive: frame.personMask !== null,
         background: pipeline.backgroundState(),
+        tuning: pipeline.tuningState(),
       };
     });
 
     const timer = window.setInterval(() => {
       const { size: s, onStats } = live.current;
-      const vision = latest ? { ...latest, processingFps: processingFps.fps(), background: pipeline.backgroundState() } : null;
+      const vision = latest
+        ? { ...latest, processingFps: processingFps.fps(), background: pipeline.backgroundState(), tuning: pipeline.tuningState() }
+        : null;
       onStats({ fps: cameraFps.fps(), width: s.width, height: s.height, vision });
     }, STATS_INTERVAL_MS);
     return () => {

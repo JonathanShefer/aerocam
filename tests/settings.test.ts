@@ -1,5 +1,14 @@
 import { describe, expect, it } from 'vitest';
-import { DEFAULT_SETTINGS, loadSettings, parseSettings, saveSettings, SETTINGS_STORAGE_KEY } from '../src/settings/settings';
+import {
+  backToAuto,
+  DEFAULT_SEGMENTATION,
+  DEFAULT_SETTINGS,
+  loadSettings,
+  parseSettings,
+  saveSettings,
+  SETTINGS_STORAGE_KEY,
+  withTuning,
+} from '../src/settings/settings';
 
 function memoryStore(): Pick<Storage, 'getItem' | 'setItem'> & { data: Map<string, string> } {
   const data = new Map<string, string>();
@@ -46,6 +55,33 @@ describe('settings', () => {
   it('accepts only known mask views', () => {
     expect(parseSettings(JSON.stringify({ maskView: 'debug' })).maskView).toBe('debug');
     expect(parseSettings(JSON.stringify({ maskView: 'rainbow' })).maskView).toBe('silhouette');
+  });
+
+  it('auto-tune is on by default and a stored choice is kept', () => {
+    expect(DEFAULT_SETTINGS.segmentation.autoTune).toBe(true);
+    expect(parseSettings(JSON.stringify({ segmentation: { autoTune: false } })).segmentation.autoTune).toBe(false);
+    expect(parseSettings(JSON.stringify({ segmentation: { autoTune: 'no' } })).segmentation.autoTune).toBe(true);
+  });
+
+  it('drops fields that no longer exist (old showTips)', () => {
+    expect(parseSettings(JSON.stringify({ showTips: false }))).toEqual(DEFAULT_SETTINGS);
+  });
+
+  it('applies a tuning result rounded and clamped to the slider range', () => {
+    const seg = { ...DEFAULT_SEGMENTATION, sensitivity: 5 };
+    expect(withTuning(seg, { lightnessWeight: 0.4, minColorDistance: 9.315 })).toEqual({
+      ...seg,
+      lightnessWeight: 0.4,
+      minColorDistance: 9.3,
+    });
+    const extreme = withTuning(seg, { lightnessWeight: 0.01, minColorDistance: 99 });
+    expect(extreme.lightnessWeight).toBe(0.1);
+    expect(extreme.minColorDistance).toBe(40);
+  });
+
+  it('back to auto resets the sliders but keeps the AI person choices', () => {
+    const manual = { ...DEFAULT_SEGMENTATION, autoTune: false, sensitivity: 6, usePersonMask: false, personThreshold: 0.7 };
+    expect(backToAuto(manual)).toEqual({ ...DEFAULT_SEGMENTATION, usePersonMask: false, personThreshold: 0.7 });
   });
 
   it('works with no storage at all', () => {

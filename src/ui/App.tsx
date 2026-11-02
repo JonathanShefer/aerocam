@@ -1,12 +1,11 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { listCameras, pickDefaultCamera, type CameraDevice } from '../camera/devices';
 import { ScreenWakeLock } from '../camera/wakeLock';
-import { MASK_VIEWS, type MaskView } from '../settings/settings';
+import { backToAuto, MASK_VIEWS, withTuning, type MaskView } from '../settings/settings';
 import { CameraProblemView } from './components/CameraProblemView';
 import { CameraStage, type StageStats } from './components/CameraStage';
-import { SegmentationPanel, type SegmenterStatus } from './components/SegmentationPanel';
-import { SetupTips } from './components/SetupTips';
-import { StatsPanel } from './components/StatsPanel';
+import { MainPanel } from './components/MainPanel';
+import { SettingsDrawer, type SegmenterStatus } from './components/SettingsDrawer';
 import { useCamera } from './useCamera';
 import { useSettings } from './useSettings';
 import { PersonSegmenter } from '../vision/personSegmenter';
@@ -32,6 +31,7 @@ export function App() {
   const [segmenterStatus, setSegmenterStatus] = useState<SegmenterStatus>('loading');
   const [countdown, setCountdown] = useState<number | null>(null);
   const [roiEditing, setRoiEditing] = useState(false);
+  const [settingsOpen, setSettingsOpen] = useState(false);
   const settingsRef = useRef(settings);
   settingsRef.current = settings;
 
@@ -75,6 +75,18 @@ export function App() {
   const startBackgroundCountdown = useCallback(() => {
     setCountdown((c) => c ?? BACKGROUND_COUNTDOWN_S);
   }, []);
+
+  // Apply each finished tuning result, unless the rider switched to manual sliders.
+  useEffect(() => {
+    const result = pipeline.takeTuningResult();
+    const seg = settingsRef.current.segmentation;
+    if (result && seg.autoTune) updateSettings({ segmentation: withTuning(seg, result) });
+  }, [stats, pipeline, updateSettings]);
+
+  const returnToAuto = useCallback(() => {
+    updateSettings({ segmentation: backToAuto(settingsRef.current.segmentation) });
+    pipeline.retune();
+  }, [pipeline, updateSettings]);
 
   const refreshCameras = useCallback(() => {
     void listCameras().then(setCameras);
@@ -121,10 +133,16 @@ export function App() {
     return () => document.removeEventListener('fullscreenchange', onChange);
   }, []);
 
-  // Keyboard: F full screen, G guides, M mirror, B capture background, R draw region, V mask view.
+  // Keyboard: F full screen, G guides, M mirror, B capture background, R draw area, V mask view, Esc close.
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
       if (e.metaKey || e.ctrlKey || e.altKey || e.repeat) return;
+      // Esc works even from a slider or select in the drawer.
+      if (e.key === 'Escape') {
+        setRoiEditing(false);
+        setSettingsOpen(false);
+        return;
+      }
       const target = e.target;
       if (target instanceof HTMLInputElement || target instanceof HTMLSelectElement || target instanceof HTMLTextAreaElement) {
         return;
@@ -137,7 +155,6 @@ export function App() {
       else if (key === 'b') startBackgroundCountdown();
       else if (key === 'r') setRoiEditing((on) => !on);
       else if (key === 'v') updateSettings({ maskView: nextMaskView(s.maskView) });
-      else if (key === 'escape') setRoiEditing(false);
       else return;
       e.preventDefault();
     };
@@ -159,35 +176,15 @@ export function App() {
           <span className="brand-dot" aria-hidden />
           AeroCam
         </div>
-        <label className="camera-picker">
-          <span className="visually-hidden">Camera</span>
-          <select
-            value={settings.cameraDeviceId ?? ''}
-            onChange={(e) => updateSettings({ cameraDeviceId: e.target.value || null })}
-            disabled={cameras.length === 0}
-            title={cameras.length === 0 ? 'Allow camera access first, then the cameras appear here' : 'Camera'}
-          >
-            {cameras.length === 0 && <option value="">No cameras listed</option>}
-            {settings.cameraDeviceId === null && cameras.length > 0 && <option value="">Choose camera…</option>}
-            {cameras.map((c) => (
-              <option key={c.deviceId} value={c.deviceId}>
-                {c.label}
-              </option>
-            ))}
-          </select>
-        </label>
-        <button className="btn" onClick={retry} title="Look for cameras again (e.g. after connecting an iPhone)">
-          ↻ Rescan
-        </button>
         <div className="toolbar">
-          <ToggleButton label="Mirror" hotkey="M" on={settings.mirror} onClick={() => updateSettings({ mirror: !settings.mirror })} />
-          <ToggleButton
-            label="Guides"
-            hotkey="G"
-            on={settings.showGuides}
-            onClick={() => updateSettings({ showGuides: !settings.showGuides })}
-          />
           <ToggleButton label="Full screen" hotkey="F" on={isFullscreen} onClick={toggleFullscreen} />
+          <button
+            className={`btn btn-toggle${settingsOpen ? ' on' : ''}`}
+            aria-pressed={settingsOpen}
+            onClick={() => setSettingsOpen((open) => !open)}
+          >
+            ⚙ Settings
+          </button>
         </div>
       </header>
 
@@ -217,29 +214,41 @@ export function App() {
               <span>Step out of the frame — capturing the empty scene</span>
             </div>
           )}
-          {stats?.vision?.background.status === 'capturing' && countdown === null && (
-            <div className="countdown">
-              <span>Hold still… capturing background</span>
-            </div>
-          )}
+          {countdown === null &&
+            (stats?.vision?.background.status === 'capturing' || stats?.vision?.tuning.phase === 'checking-empty') && (
+              <div className="countdown">
+                <span>Stay out of view… capturing the empty scene</span>
+              </div>
+            )}
           {status === 'starting' && <div className="stage-message">Starting camera…</div>}
           {problem && <CameraProblemView problem={problem} onRetry={retry} />}
         </div>
-        <aside className="sidebar">
-          <StatsPanel stats={status === 'live' ? stats : null} cameraLabel={activeLabel} wakeLockActive={wakeLockActive} />
-          <SegmentationPanel
+        <MainPanel
+          vision={status === 'live' ? (stats?.vision ?? null) : null}
+          countdown={countdown}
+          autoTune={settings.segmentation.autoTune}
+          personMaskAvailable={settings.segmentation.usePersonMask && segmenterStatus === 'ready'}
+          hasRoi={settings.roi !== null}
+          roiEditing={roiEditing}
+          onCaptureBackground={startBackgroundCountdown}
+          onRetune={returnToAuto}
+          onToggleRoiEditing={() => setRoiEditing((on) => !on)}
+          onClearRoi={() => updateSettings({ roi: null })}
+        />
+        {settingsOpen && (
+          <SettingsDrawer
             settings={settings}
             onChange={updateSettings}
-            background={stats?.vision?.background ?? null}
-            countdown={countdown}
-            onCaptureBackground={startBackgroundCountdown}
-            onClearBackground={() => pipeline.clearBackground()}
+            cameras={cameras}
+            onRescan={retry}
+            stats={status === 'live' ? stats : null}
+            cameraLabel={activeLabel}
+            wakeLockActive={wakeLockActive}
             segmenterStatus={segmenterStatus}
-            roiEditing={roiEditing}
-            onToggleRoiEditing={() => setRoiEditing((on) => !on)}
+            onBackToAuto={returnToAuto}
+            onClose={() => setSettingsOpen(false)}
           />
-          <SetupTips open={settings.showTips} onToggle={() => updateSettings({ showTips: !settings.showTips })} />
-        </aside>
+        )}
       </main>
     </div>
   );

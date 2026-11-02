@@ -1,3 +1,4 @@
+import { AutoTuner, type TuningCandidate, type TuningState } from './autoTune';
 import { BackgroundPlateBuilder, type BackgroundPlate } from './backgroundModel';
 import { rgbaToLab } from './colorSpace';
 import type { PersonSegmenter } from './personSegmenter';
@@ -53,6 +54,7 @@ export class VisionPipeline {
   private segmenter: PersonSegmenter | null = null;
   /** Capture requested before the first frame set the processing size. */
   private pendingCapture = false;
+  private readonly tuner = new AutoTuner();
 
   constructor() {
     this.canvas = document.createElement('canvas');
@@ -67,6 +69,7 @@ export class VisionPipeline {
 
   startBackgroundCapture(): void {
     this.plate = null;
+    this.tuner.reset();
     this.builder = this.buffers ? new BackgroundPlateBuilder(this.buffers.width, this.buffers.height) : null;
     this.pendingCapture = this.builder === null;
   }
@@ -75,6 +78,21 @@ export class VisionPipeline {
     this.plate = null;
     this.builder = null;
     this.pendingCapture = false;
+    this.tuner.reset();
+  }
+
+  tuningState(): TuningState {
+    return this.tuner.state();
+  }
+
+  /** Tune again with the rider on the bike (keeps the empty-scene floors). */
+  retune(): void {
+    this.tuner.retune();
+  }
+
+  /** A newly finished tuning result, once; the caller decides whether to apply it. */
+  takeTuningResult(): TuningCandidate | null {
+    return this.tuner.takeResult();
   }
 
   backgroundState(): BackgroundState {
@@ -99,6 +117,7 @@ export class VisionPipeline {
       this.canvas.height = height;
       this.plate = null;
       this.builder = null;
+      this.tuner.reset();
     }
     if (this.pendingCapture) {
       this.builder = new BackgroundPlateBuilder(width, height);
@@ -110,8 +129,10 @@ export class VisionPipeline {
     const rgba = this.ctx.getImageData(0, 0, width, height).data;
     const t1 = performance.now();
 
+    // While the plate is built and the empty scene checked, nothing is segmented.
+    const sceneMustBeEmpty = this.builder !== null || this.tuner.checkingEmptyScene;
     let personOk = false;
-    if (params.usePersonMask && this.segmenter && !this.builder) {
+    if (params.usePersonMask && this.segmenter && !sceneMustBeEmpty) {
       personOk = this.segmenter.segment(this.canvas, timestampMs, params.personThreshold, buf.person, width, height);
     }
     const t2 = performance.now();
@@ -122,15 +143,22 @@ export class VisionPipeline {
       if (this.builder.frameCount >= PLATE_FRAMES) {
         this.plate = this.builder.build();
         this.builder = null;
+        this.tuner.start();
       }
     }
 
     const roiPx = roiToPixels(roi, width, height);
-    const capturing = this.builder !== null;
+    if (this.plate && !this.builder) {
+      if (this.tuner.checkingEmptyScene) this.tuner.addEmptyFrame(buf.lab, this.plate, roiPx);
+      else if (this.tuner.wantsRiderFrames) {
+        this.tuner.addRiderFrame(buf.lab, this.plate, personOk ? buf.person : null, params, roiPx, buf);
+      }
+    }
+    const segment = !sceneMustBeEmpty && !this.tuner.checkingEmptyScene;
     const out = segmentFrame(
-      capturing ? null : buf.lab,
-      capturing ? null : this.plate,
-      personOk ? buf.person : null,
+      segment ? buf.lab : null,
+      segment ? this.plate : null,
+      segment && personOk ? buf.person : null,
       params,
       roiPx,
       buf,
