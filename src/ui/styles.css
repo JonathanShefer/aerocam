@@ -1196,3 +1196,22 @@ video.stage-layer {
   padding: 10px;
   z-index: 5;
 }
+
+.position.confirm {
+  padding: 6px;
+  gap: 8px;
+}
+
+.position.confirm .position-text {
+  flex: 1;
+}
+
+.btn-danger {
+  background: var(--bad);
+  border-color: var(--bad);
+  color: #ffffff;
+}
+
+.btn-danger:hover {
+  background: var(--bad-ink);
+}

@@ -344,3 +344,18 @@ Still to check on the bike: hands-free start (10 fingers → beeps → saved); r
 yellow; sit up → red with the head/shoulders in strong red; beep after 5 s out of green; strip and
 time-in-green count; Compare shows two positions side by side.
 
+## 7c. Demo rider and hosted demo (2026-11-02)
+
+- `src/camera/demoCamera.ts`: a canvas-drawn rider on a trainer with an ArUco marker (72 px = 10 cm),
+  exposed via `captureStream` as camera id `aerocam-demo` ("Demo rider (no camera)" in the camera
+  list, and a button on the camera-error screen). On-stage controls: Off the bike / Aero / Head up /
+  Sit up / Show 10 fingers. Steps off when the background countdown starts, back on 2.5 s after the
+  plate is ready. Headless e2e: auto-tune ✓, marker 1.39 mm/px, Head up +4.5% (yellow), Sit up red.
+- Hosted demo for the iPad: `npm run build:demo` (VITE_DEMO=1, base ./, out `dist-demo`, starts on
+  the demo rider, no hand model; segmenter model shipped base64 in `models/*.js` because artifacts
+  don't serve .tflite). Published as a private artifact from `dist-demo/aerocam.html` (page without
+  doctype, links the built JS/CSS) + assets + MediaPipe wasm:
+  https://claude.ai/artifact/5zouW1mR2vNseBKMNSAChb — republish the same file path to update.
+  Artifacts can't use the camera on this account, and confirm() is not shown there (deletes confirm
+  inside the row instead).
+

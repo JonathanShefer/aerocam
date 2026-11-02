@@ -5,3 +5,4 @@ dist
 coverage
 public/mediapipe
 logs/
+dist-demo

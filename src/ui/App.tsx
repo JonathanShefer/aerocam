@@ -106,7 +106,8 @@ export function App() {
   }, [positionsLoaded, settings.activeTargetId, activeTarget, updateSettings]);
 
   // Hand detector for the hands-free start, loaded only while that option is on.
-  const gestureStart = settings.training.gestureStart;
+  // The hosted demo has no camera, so no hands to see: don't load the 8 MB hand model there.
+  const gestureStart = settings.training.gestureStart && !DEMO_BUILD;
   useEffect(() => {
     if (!gestureStart) return;
     let cancelled = false;
@@ -563,7 +564,7 @@ export function App() {
             cameraLabel={activeLabel}
             wakeLockActive={wakeLockActive}
             segmenterStatus={segmenterStatus}
-            handStatus={settings.training.gestureStart ? handStatus : null}
+            handStatus={gestureStart ? handStatus : null}
             onBackToAuto={returnToAuto}
             onPrintMarker={() => openMarkerPrintPage(settings.markerSizeCm)}
             onClose={() => setSettingsOpen(false)}

@@ -101,9 +101,7 @@ export function TargetSection(props: Props) {
               active={p.id === activeId}
               mirror={props.mirror}
               onSelect={() => props.onSelect(p.id === activeId ? null : p.id)}
-              onDelete={() => {
-                if (window.confirm(`Delete "${p.name}"?`)) props.onDelete(p.id);
-              }}
+              onDelete={() => props.onDelete(p.id)}
             />
           ))}
         </ul>
@@ -174,6 +172,23 @@ interface RowProps {
 
 function PositionRow({ position, active, mirror, onSelect, onDelete }: RowProps) {
   const url = useObjectUrl(position.snapshot);
+  // Confirm inside the row: browser confirm() dialogs are not shown everywhere (e.g. embedded pages).
+  const [confirming, setConfirming] = useState(false);
+  if (confirming) {
+    return (
+      <li className="position confirm">
+        <span className="position-text">
+          <span className="position-name">Delete {position.name}?</span>
+        </span>
+        <button className="btn btn-danger" onClick={onDelete}>
+          Delete
+        </button>
+        <button className="btn" onClick={() => setConfirming(false)} autoFocus>
+          Keep
+        </button>
+      </li>
+    );
+  }
   return (
     <li className={`position${active ? ' active' : ''}`}>
       <button className="position-main" onClick={onSelect} aria-pressed={active} title={active ? 'Active target — click to clear' : 'Use as target'}>
@@ -186,7 +201,7 @@ function PositionRow({ position, active, mirror, onSelect, onDelete }: RowProps)
         </span>
         {active && <span className="position-badge">Target</span>}
       </button>
-      <button className="btn btn-icon" onClick={onDelete} aria-label={`Delete ${position.name}`} title="Delete">
+      <button className="btn btn-icon" onClick={() => setConfirming(true)} aria-label={`Delete ${position.name}`} title="Delete">
         ✕
       </button>
     </li>
