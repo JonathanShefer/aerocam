@@ -83,13 +83,7 @@ export function SettingsDrawer(props: Props) {
   const hasSize = stats !== null && stats.width > 0;
 
   return (
-    <aside className="drawer panel" role="dialog" aria-label="Settings">
-      <header className="drawer-head">
-        <h2>Settings</h2>
-        <button className="btn" onClick={props.onClose} aria-label="Close settings" title="Close (Esc)">
-          <Icon name="close" />
-        </button>
-      </header>
+    <div className="settings-body">
 
       <Section title="Camera">
         <div className="seg-row">
@@ -221,7 +215,7 @@ export function SettingsDrawer(props: Props) {
         <Check label="Show why (red where you stick out)" checked={tr.showWhy} onChange={(v) => setTraining({ showWhy: v })} />
         <Check label="Target outline" checked={tr.showTargetOutline} onChange={(v) => setTraining({ showTargetOutline: v })} />
  <Check
-          label="Hands-free start: show 10 fingers"
+          label="Hand signs from the bike"
           checked={tr.gestureStart}
           onChange={(v) => setTraining({ gestureStart: v })}
           badge={
@@ -233,11 +227,11 @@ export function SettingsDrawer(props: Props) {
           }
         />
         <p className="hint">
-          On the bike, hold both open hands up for 1 s: 5 s countdown with beeps, 15 s recording, saved automatically
-          as the new target.
+          Hold each sign for 3 s. Both open hands: 3-2-1, then 15 s recording, saved as the new target. Thumb up:
+          start a session (clocks reset). Thumb down: stop it.
         </p>
         <Check label="Countdown beeps" checked={tr.countdownBeeps} onChange={(v) => setTraining({ countdownBeeps: v })} />
-        <Check label="Beep when out of green" checked={tr.cueSound} onChange={(v) => setTraining({ cueSound: v })} />
+        <Check label="Beep when out of green (during a session)" checked={tr.cueSound} onChange={(v) => setTraining({ cueSound: v })} />
         <Check label="Voice cue (on-device voice)" checked={tr.cueVoice} onChange={(v) => setTraining({ cueVoice: v })} />
         <Slider
           label="Cue after (s out of green)"
@@ -326,7 +320,16 @@ export function SettingsDrawer(props: Props) {
         />
       </Section>
 
-      <Section title="Bike profile (optional rulers)">
+      <Section title={settings.calibration.bikeName ? `Bike profile — ${settings.calibration.bikeName}` : 'Bike profile (optional rulers)'}>
+        <label className="field-row">
+          <span>Bike name</span>
+          <input
+            className="field"
+            placeholder="My TT bike"
+            defaultValue={settings.calibration.bikeName}
+            onBlur={(e) => setCal({ bikeName: e.target.value.trim().slice(0, 40) })}
+          />
+        </label>
         <p className="hint">
           Fill in only what you have; empty fields are not used. Each one you fill adds a button under step 3 to click it on the
           video once. Everything set is combined, longer lengths counting more, and checked against each other.
@@ -338,6 +341,22 @@ export function SettingsDrawer(props: Props) {
           value={settings.calibration.barWidthCm}
           range={CALIBRATION_RANGES.barWidthCm}
           onCommit={(v) => setCal({ barWidthCm: v })}
+        />
+        <OptionalField
+          label="Arm pads width"
+          unit="cm"
+          help={REFERENCE_HELP.pads.measure}
+          value={settings.calibration.padsWidthCm}
+          range={CALIBRATION_RANGES.padsWidthCm}
+          onCommit={(v) => setCal({ padsWidthCm: v })}
+        />
+        <OptionalField
+          label="Pads behind the base bar"
+          unit="cm"
+          help="Seen from above: base bar to the middle of the arm pads. Pads sitting on the bar are a few cm behind it."
+          value={settings.calibration.padsBehindCm}
+          range={CALIBRATION_RANGES.padsBehindCm}
+          onCommit={(v) => setCal({ padsBehindCm: v })}
         />
         <label className="field-col">
           <span className="field-row">
@@ -358,12 +377,20 @@ export function SettingsDrawer(props: Props) {
           </span>
         </label>
         <OptionalField
-          label="Extension gap"
+          label="Extension tips width"
           unit="cm"
           help={REFERENCE_HELP.gap.measure}
           value={settings.calibration.extensionGapCm}
           range={CALIBRATION_RANGES.extensionGapCm}
           onCommit={(v) => setCal({ extensionGapCm: v })}
+        />
+        <OptionalField
+          label="Tips ahead of the base bar"
+          unit="cm"
+          help="Seen from above: base bar forward to the shifters at the extension tips. Closer to the camera, they look bigger — this corrects that."
+          value={settings.calibration.tipsAheadCm}
+          range={CALIBRATION_RANGES.tipsAheadCm}
+          onCommit={(v) => setCal({ tipsAheadCm: v })}
         />
         <Check label="Use the printed marker when it is seen" checked={settings.calibration.useMarker} onChange={(v) => setCal({ useMarker: v })} />
         <Check
@@ -373,9 +400,9 @@ export function SettingsDrawer(props: Props) {
         />
         <p className="hint">Only if the camera always stands on the same floor mark; the marker still checks it every session.</p>
         <OptionalField
-          label="Camera to bars"
+          label="Camera to bars (optional)"
           unit="cm"
-          help="Tape from the camera lens straight to the front of the base bar, along the floor mark."
+          help="Leave empty: the app works it out every session from the marker (and, once, the base bar + extension tips). Fill only to override it with a tape measure."
           value={settings.calibration.cameraToBarsCm}
           range={CALIBRATION_RANGES.cameraToBarsCm}
           onCommit={(v) => setCal({ cameraToBarsCm: v })}
@@ -502,7 +529,7 @@ export function SettingsDrawer(props: Props) {
           <kbd>Esc</kbd> close
         </p>
       </Section>
-    </aside>
+    </div>
   );
 }
 

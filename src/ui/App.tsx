@@ -2,9 +2,10 @@ import { useCallback, useEffect, useRef, useState } from 'react';
 import { listCameras, pickDefaultCamera, type CameraDevice } from '../camera/devices';
 import { ScreenWakeLock } from '../camera/wakeLock';
 import { DEMO_CAMERA_ID, DEMO_CAMERA_LABEL, type DemoPose } from '../camera/demoCamera';
+import { cameraForStart, type StartChoice } from './startChoice';
 import { markerPrintPage } from '../calibration/markerPrint';
 import { depthFactor, REFERENCE_HELP, REFERENCE_LABELS, wheelDiameterMm, type Reference, type ReferenceKind } from '../calibration/combine';
-import type { RecordedTarget } from '../metrics/targetRecorder';
+import { TARGET_RECORD_MS, type RecordedTarget } from '../metrics/targetRecorder';
 import { TrainingController } from '../metrics/training';
 import { SessionRecorder, type SessionRecord } from '../metrics/session';
 import { deleteSession, downloadFile, listSessions, saveSession } from '../storage/sessions';
@@ -15,6 +16,11 @@ import type { PositionKind } from '../metrics/positionKind';
 import { deletePosition, detectionDiffers, listPositions, positionFromRecording, savePosition, type SavedPosition } from '../storage/positions';
 import type { UV } from '../vision/roi';
 import { Icon } from './components/Icon';
+import { CoachCard } from './components/CoachCard';
+import { FocusOverlay, type Focus } from './components/FocusOverlay';
+import { Sheet } from './components/Sheet';
+import { guideStep, type GuideAction } from './guideFlow';
+import { usePresence } from './usePresence';
 import { CameraProblemView } from './components/CameraProblemView';
 import { DemoControls } from './components/DemoControls';
 import { CameraStage, type StageStats } from './components/CameraStage';
@@ -29,6 +35,7 @@ import { useCamera } from './useCamera';
 import { useSettings } from './useSettings';
 import { PersonSegmenter } from '../vision/personSegmenter';
 import { HandDetector } from '../vision/handDetector';
+import { GESTURE_HOLD_MS, type HandCommand } from '../vision/handGestures';
 import { doneBeep, gestureBeep, goBeep, savedBeep, tickBeep } from './sounds';
 import { VisionPipeline } from '../vision/pipeline';
 
@@ -39,10 +46,21 @@ const DEMO_MOUNT_DELAY_MS = 2500;
 
 /** Seconds to step out of frame before the clean plate is captured. */
 const BACKGROUND_COUNTDOWN_S = 10;
+/** Proposed base bar line when no marker is in view (share of the frame height). */
+const DEFAULT_BAR_V = 0.55;
+/** Longest exit transition of the coach card (styles.css). */
+const COACH_EXIT_MS = 320;
+const HAND_COMMAND_LABELS: Record<HandCommand, string> = {
+  record: 'Record a target',
+  'start-session': 'Start session',
+  'stop-session': 'Stop session',
+};
 /** Seconds to get the ruler into the rider's plane before the frame freezes. */
 const RULER_COUNTDOWN_S = 5;
 /** Seconds to get into the aero position before the target is recorded. */
 const TARGET_COUNTDOWN_S = 5;
+/** After the hands-up sign the rider is already on the bike: 3, 2, 1 is enough to settle into the tuck. */
+const HANDS_COUNTDOWN_S = 3;
 /** A running session is saved this often, so closing the laptop mid-ride loses at most this much. */
 const SESSION_AUTOSAVE_MS = 30_000;
 /** Notices (saved, failed, restored) stay this long. */
@@ -68,10 +86,18 @@ function toggleFullscreen(): void {
   else void document.documentElement.requestFullscreen().catch(() => undefined);
 }
 
-export function App() {
+export function App({ start = null }: { start?: StartChoice | null }) {
   const [settings, updateSettings] = useSettings();
   const [attempt, setAttempt] = useState(0);
-  const cameraId = settings.cameraDeviceId ?? (DEMO_BUILD ? DEMO_CAMERA_ID : null);
+  // Entered from the intro page: Start riding = the real camera, Try the demo rider = the demo scene.
+  // Used for the first render only (so the wrong camera never opens), then saved like any other camera choice.
+  const [startCamera, setStartCamera] = useState(() => (start === null ? undefined : cameraForStart(start, settings.cameraDeviceId, DEMO_CAMERA_ID)));
+  useEffect(() => {
+    if (startCamera === undefined) return;
+    updateSettings({ cameraDeviceId: startCamera });
+    setStartCamera(undefined);
+  }, [startCamera, updateSettings]);
+  const cameraId = (startCamera !== undefined ? startCamera : settings.cameraDeviceId) ?? (DEMO_BUILD ? DEMO_CAMERA_ID : null);
   const { stream, problem, status, demo } = useCamera(cameraId, attempt);
   const [demoPose, setDemoPose] = useState<DemoPose>('away');
   useEffect(() => demo?.setPose(demoPose), [demo, demoPose]);
@@ -83,7 +109,16 @@ export function App() {
   const [segmenterStatus, setSegmenterStatus] = useState<SegmenterStatus>('loading');
   const [countdown, setCountdown] = useState<number | null>(null);
   const [roiEditing, setRoiEditing] = useState(false);
-  const [settingsOpen, setSettingsOpen] = useState(false);
+  /** Which sheet slides over the camera: positions and setup, or settings (one at a time). */
+  const [sheet, setSheet] = useState<'positions' | 'settings' | null>(null);
+  const settingsOpen = sheet === 'settings';
+  const setSettingsOpen = (open: boolean) => setSheet(open ? 'settings' : null);
+  /** Base bar line for this session: confirmed by the rider, null = follow the marker's top edge. */
+  const [barLineV, setBarLineV] = useState<number | null>(null);
+  const [barConfirmed, setBarConfirmed] = useState(false);
+  /** Where the line sits while the rider checks it (null = not moved yet). */
+  const [barDraftV, setBarDraftV] = useState<number | null>(null);
+  const [calibrationSkipped, setCalibrationSkipped] = useState(false);
   // Calibration is per session: none of this is saved; every app start calibrates again.
   const [calibrationEpoch, setCalibrationEpoch] = useState(0);
   const [ruler, setRuler] = useState<RulerStep | null>(null);
@@ -293,13 +328,24 @@ export function App() {
     storePosition(pendingTarget, name, kind).catch(failed('save the position'));
   };
 
+  // A hand-held ruler's length is typed in the Positions sheet: bring it back for that.
+  const rulerNeedsLength = ruler?.step === 'length';
+  useEffect(() => {
+    if (rulerNeedsLength) setSheet('positions');
+  }, [rulerNeedsLength]);
+
+  // A recorded target waits for a name in the Positions sheet: bring it in.
+  useEffect(() => {
+    if (pendingTarget) setSheet('positions');
+  }, [pendingTarget]);
+
   const busyRef = useRef(false);
-  const onGesture = useCallback(() => {
+  const recordByHand = useCallback(() => {
     if (busyRef.current) return;
     gestureBeep();
     setPendingTarget(null);
     handsFreeRecording.current = true;
-    setTargetCountdown((c) => c ?? TARGET_COUNTDOWN_S);
+    setTargetCountdown((c) => c ?? HANDS_COUNTDOWN_S);
   }, []);
   const removePosition = (id: string) => {
     deletePosition(id)
@@ -347,6 +393,10 @@ export function App() {
 
   const startBackgroundCountdown = useCallback(() => {
     setCountdown((c) => c ?? BACKGROUND_COUNTDOWN_S);
+    // A new empty room may mean a moved camera: check the base bar line again.
+    setBarConfirmed(false);
+    setBarLineV(null);
+    setBarDraftV(null);
     // Demo: the rider steps out of the frame, like a real one would.
     setDemoPose('away');
   }, []);
@@ -367,9 +417,19 @@ export function App() {
   const tyreMm = wheelDiameterMm(cal.tyreSize);
   const knownLengthM: Record<ReferenceKind, number | null> = {
     bar: cal.barWidthCm === null ? null : cal.barWidthCm / 100,
+    pads: cal.padsWidthCm === null ? null : cal.padsWidthCm / 100,
     wheel: tyreMm === null ? null : tyreMm / 1000,
     gap: cal.extensionGapCm === null ? null : cal.extensionGapCm / 100,
     ruler: null,
+  };
+
+  /** Depth of each ruler relative to the base bar (marker taped there): nearer rulers look bigger. */
+  const referenceAheadM: Record<ReferenceKind, number> = {
+    bar: 0,
+    pads: -(cal.padsBehindCm ?? 0) / 100,
+    gap: (cal.tipsAheadCm ?? 0) / 100,
+    wheel: 0,
+    ruler: 0,
   };
 
   const knownLengthRef = useRef(knownLengthM);
@@ -414,6 +474,8 @@ export function App() {
   const startReference = (kind: ReferenceKind) => {
     // A hand-held ruler needs time to get into place; bike parts are already there.
     setRuler(kind === 'ruler' ? { kind, step: 'countdown', secondsLeft: RULER_COUNTDOWN_S } : { kind, step: 'picking', points: [] });
+    // Clicking needs the whole frame: the sheet steps aside.
+    setSheet(null);
   };
 
   // Apply each finished tuning result, unless the rider switched to manual sliders.
@@ -519,7 +581,11 @@ export function App() {
 
   const vision = status === 'live' ? (stats?.vision ?? null) : null;
   const trainingReading = vision?.training ?? null;
-  useCues(trainingReading && trainingReading.zone !== null ? trainingReading.hold.outOfGreenMs : null, settings.training);
+  // Cues only while a session runs: never while setting up or recording targets.
+  useCues(
+    sessionRunning && trainingReading && trainingReading.zone !== null ? trainingReading.hold.outOfGreenMs : null,
+    settings.training,
+  );
 
   // Session: one row per second from the 4 Hz stats (smoothed area, delta, zone).
   useEffect(() => {
@@ -559,6 +625,17 @@ export function App() {
     queueSessionWrite(() => saveSession(record))
       .then(reloadSessions)
       .catch(failed('save the session'));
+  };
+  // Hand signs from the bike: open hands record a target, thumb up starts a session (clocks reset), thumb down stops it.
+  const onHandCommand = (command: HandCommand) => {
+    if (command === 'record') recordByHand();
+    else if (command === 'start-session' && !sessionRunning && !busyRef.current) {
+      goBeep();
+      startSession();
+    } else if (command === 'stop-session' && sessionRunning) {
+      doneBeep();
+      stopSession();
+    }
   };
 
   const backup = () => {
@@ -612,25 +689,75 @@ export function App() {
   const cameraOptions = [...cameras, { deviceId: DEMO_CAMERA_ID, label: DEMO_CAMERA_LABEL }];
   const activeLabel = cameraOptions.find((c) => c.deviceId === cameraId)?.label ?? '';
 
+  // The guide on the camera: one step, one instruction, one button.
+  const backgroundPhase =
+    countdown !== null
+      ? 'countdown'
+      : vision?.background.status === 'capturing' || vision?.tuning.phase === 'checking-empty'
+        ? 'capturing'
+        : vision?.background.status === 'ready'
+          ? 'ready'
+          : 'none';
+  const tuningPhase = vision?.tuning.phase ?? 'idle';
+  const guide =
+    status === 'live' && vision
+      ? guideStep({
+          background: backgroundPhase,
+          barConfirmed,
+          mounted: tuningPhase === 'tuned' || (tuningPhase === 'idle' && backgroundPhase === 'ready'),
+          tuningProgress: tuningPhase === 'tuning' ? vision.tuning.progress : null,
+          calibrated: vision.metersPerPixel !== null,
+          calibrationSkipped,
+          mmPerPixel: vision.metersPerPixel === null ? null : vision.metersPerPixel * 1000,
+          markerSeen: vision.marker.status === 'locked',
+          targetName: activeTarget?.name ?? null,
+          recording: targetCountdown !== null || recordingNow,
+          sessionRunning,
+          handSigns: gestureStart && handStatus === 'ready',
+        })
+      : null;
+  const markerTopV = vision?.markerTopV ?? null;
+  const barEditing = guide?.step === 'bar';
+  const barShownV = barDraftV ?? markerTopV ?? DEFAULT_BAR_V;
+  const confirmBar = () => {
+    // Untouched while the marker is in view: keep following the marker live.
+    setBarLineV(barDraftV === null && markerTopV !== null ? null : barShownV);
+    setBarConfirmed(true);
+    setBarDraftV(null);
+  };
+  const onGuideAction = (action: GuideAction) => {
+    if (action === 'capture') startBackgroundCountdown();
+    else if (action === 'confirm-bar') confirmBar();
+    else if (action === 'skip-calibration') setCalibrationSkipped(true);
+    else if (action === 'record') startTargetRecording();
+    else if (action === 'start-session') startSession();
+  };
+  // The one thing to watch in the middle of the camera, if any.
+  const targetRec = vision?.training.recorder;
+  const focus: Focus | null =
+    countdown !== null
+      ? { kind: 'count', n: countdown, caption: 'Step out of view' }
+      : targetCountdown !== null
+        ? { kind: 'count', n: targetCountdown, caption: 'Into your best aero position' }
+        : targetRec?.status === 'recording'
+          ? { kind: 'ring', progress: targetRec.progress, label: `${Math.ceil((1 - targetRec.progress) * TARGET_RECORD_MS / 1000)}`, caption: 'Hold it — keep pedaling', tone: 'rec' }
+          : gesture?.status === 'holding'
+            ? {
+                kind: 'ring',
+                progress: gesture.progress,
+                icon: 'hand',
+                label: HAND_COMMAND_LABELS[gesture.command],
+                caption: `Hold ${Math.max(1, Math.ceil(((1 - gesture.progress) * GESTURE_HOLD_MS) / 1000))} s`,
+              }
+            : null;
+  // One voice at a time: the card steps aside for a countdown or a ring, and for an open sheet.
+  const coach = usePresence(guide !== null && sheet === null && focus === null, COACH_EXIT_MS);
+  const lastGuide = useRef(guide);
+  if (guide) lastGuide.current = guide;
+  const shownGuide = guide ?? lastGuide.current;
+
   return (
     <div className="app">
-      <header className="topbar panel">
-        <div className="brand">
-          <span className="brand-dot" aria-hidden />
-          AeroCam
-        </div>
-        <div className="toolbar">
-          <ToggleButton label="Full screen" hotkey="F" on={isFullscreen} onClick={toggleFullscreen} />
-          <button
-            className={`btn btn-toggle${settingsOpen ? ' on' : ''}`}
-            aria-pressed={settingsOpen}
-            onClick={() => setSettingsOpen((open) => !open)}
-          >
-            <Icon name="gear" /> Settings
-          </button>
-        </div>
-      </header>
-
       <main className="main">
         <div className="stage-area">
           {stream && (
@@ -657,6 +784,11 @@ export function App() {
               rulerPoints={ruler && ruler.step !== 'countdown' ? ruler.points : []}
               onRulerPoint={addRulerPoint}
               references={references}
+              referenceAheadM={referenceAheadM}
+              measuredCameraToBarsM={cal.cameraToBarsCm === null ? null : cal.cameraToBarsCm / 100}
+              tipsAheadM={cal.tipsAheadCm === null ? null : cal.tipsAheadCm / 100}
+              focalPerWidth={cal.focalPerWidth}
+              onLensLearned={(focalPerWidth) => updateSettings({ calibration: { ...settingsRef.current.calibration, focalPerWidth } })}
               useMarker={settings.calibration.useMarker}
               training={training}
               fillOpacity={settings.training.fillOpacity}
@@ -666,7 +798,9 @@ export function App() {
               onRecorded={onRecorded}
               handDetector={handDetector}
               gestureArmed={!busy}
-              onGesture={onGesture}
+              onGesture={onHandCommand}
+              barLineV={barLineV}
+              barEdit={barEditing ? { v: barShownV, onChange: setBarDraftV } : null}
             />
           )}
           {activeTarget && vision && (
@@ -675,42 +809,54 @@ export function App() {
               strip={vision.strip}
               targetName={activeTarget.name}
               metersPerPixel={vision.metersPerPixel}
-              depth={depthFactor(cal.cameraToBarsCm, cal.bodyBehindBarsCm)}
+              depth={depthFactor(Math.round(vision.distance.meters * 100), cal.bodyBehindBarsCm)}
               detectionChanged={activeTarget.detection ? detectionDiffers(activeTarget.detection, settings.segmentation) : false}
+              quiet={guide !== null || focus !== null}
             />
           )}
-          {gesture?.status === 'holding' && (
-            <div className="countdown gesture-hold">
-              <span className="countdown-number countdown-icon">
-                <Icon name="hand" size={44} />
-                <Icon name="hand" size={44} className="flip" />
-              </span>
-              <span>Hold your hands up… {Math.round(gesture.progress * 100)}%</span>
+          {!activeTarget && (
+            <div className="brand-mark" aria-hidden>
+              <span className="brand-dot" />
+              AeroCam
             </div>
           )}
-          {targetCountdown !== null && (
-            <div className="countdown" aria-live="assertive">
-              <span className="countdown-number">{targetCountdown}</span>
-              <span>Get into your best aero position and keep pedaling</span>
-            </div>
+          <nav className="dock" aria-label="App">
+            <button
+              className={`dock-btn${sheet === 'positions' ? ' on' : ''}`}
+              aria-pressed={sheet === 'positions'}
+              onClick={() => setSheet((s) => (s === 'positions' ? null : 'positions'))}
+              title="Positions, sessions and setup"
+            >
+              <Icon name="target" size={18} />
+              <span>Positions</span>
+            </button>
+            <button className={`dock-btn${isFullscreen ? ' on' : ''}`} aria-pressed={isFullscreen} onClick={toggleFullscreen} title="Full screen (F)">
+              <Icon name={isFullscreen ? 'shrink' : 'expand'} size={18} />
+              <span className="visually-hidden">Full screen</span>
+            </button>
+            <button
+              className={`dock-btn${settingsOpen ? ' on' : ''}`}
+              aria-pressed={settingsOpen}
+              onClick={() => setSheet((s) => (s === 'settings' ? null : 'settings'))}
+              title="Settings"
+            >
+              <Icon name="gear" size={18} />
+              <span className="visually-hidden">Settings</span>
+            </button>
+          </nav>
+          {focus && <FocusOverlay focus={focus} />}
+          {coach.mounted && shownGuide && (
+            <CoachCard
+              view={shownGuide}
+              closing={coach.closing}
+              onAction={onGuideAction}
+              secondary={
+                shownGuide.step === 'bar' && barDraftV !== null && markerTopV !== null
+                  ? { label: 'Back to the marker', onClick: () => setBarDraftV(null) }
+                  : null
+              }
+            />
           )}
-          {vision?.training.recorder.status === 'recording' && (
-            <div className="countdown">
-              <span>Recording target — hold it… {Math.round(vision.training.recorder.progress * 100)}%</span>
-            </div>
-          )}
-          {countdown !== null && (
-            <div className="countdown" aria-live="assertive">
-              <span className="countdown-number">{countdown}</span>
-              <span>Step out of the frame — capturing the empty scene</span>
-            </div>
-          )}
-          {countdown === null &&
-            (stats?.vision?.background.status === 'capturing' || stats?.vision?.tuning.phase === 'checking-empty') && (
-              <div className="countdown">
-                <span>Stay out of view… capturing the empty scene</span>
-              </div>
-            )}
           {ruler?.step === 'countdown' && (
             <div className="countdown" aria-live="assertive">
               <span className="countdown-number">{ruler.secondsLeft}</span>
@@ -732,68 +878,92 @@ export function App() {
             <DemoControls
               pose={demoPose}
               onPose={setDemoPose}
-              onShowHands={settings.training.gestureStart ? onGesture : null}
+              onShowHands={settings.training.gestureStart ? recordByHand : null}
             />
           )}
         </div>
-        <MainPanel
-          vision={vision}
-          target={
-            <TargetSection
-              positions={positions}
-              activeId={activeTarget?.id ?? null}
-              recorder={vision?.training.recorder ?? { status: 'idle' }}
-              countdown={targetCountdown}
-              pending={pendingTarget}
-              mirror={settings.mirror}
-              defaultNames={defaultNames}
-              yellowLimit={settings.training.yellowAbovePct / 100}
-              handsFree={settings.training.gestureStart && handStatus === 'ready'}
-              onRecord={startTargetRecording}
-              onCancelRecord={cancelTargetRecording}
-              onSave={saveTarget}
-              onDiscard={() => setPendingTarget(null)}
-              onSelect={(id) => updateSettings({ activeTargetId: id })}
-              onDelete={removePosition}
-              onCompare={() => setCompareOpen(true)}
-              onResetHold={() => training.resetHold()}
-              onBreak={vision?.training.onBreak ?? false}
-              onToggleBreak={() => training.setBreak(!training.isOnBreak)}
+        <Sheet open={sheet === 'positions'} title="Positions" onClose={() => setSheet(null)}>
+            <MainPanel
+              vision={vision}
+              target={
+                <TargetSection
+                  positions={positions}
+                  activeId={activeTarget?.id ?? null}
+                  recorder={vision?.training.recorder ?? { status: 'idle' }}
+                  countdown={targetCountdown}
+                  pending={pendingTarget}
+                  mirror={settings.mirror}
+                  defaultNames={defaultNames}
+                  yellowLimit={settings.training.yellowAbovePct / 100}
+                  handsFree={settings.training.gestureStart && handStatus === 'ready'}
+                  onRecord={startTargetRecording}
+                  onCancelRecord={cancelTargetRecording}
+                  onSave={saveTarget}
+                  onDiscard={() => setPendingTarget(null)}
+                  onSelect={(id) => updateSettings({ activeTargetId: id })}
+                  onDelete={removePosition}
+                  onCompare={() => setCompareOpen(true)}
+                  onResetHold={() => training.resetHold()}
+                  onBreak={vision?.training.onBreak ?? false}
+                  onToggleBreak={() => training.setBreak(!training.isOnBreak)}
+                />
+              }
+              session={
+                <SessionSection
+                  running={sessionRunning}
+                  elapsedS={recorder.elapsedS(performance.now())}
+                  hasTarget={activeTarget !== null}
+                  sessionCount={sessions.length}
+                  onStart={startSession}
+                  onStop={stopSession}
+                  onHistory={() => setHistoryOpen(true)}
+                />
+              }
+              countdown={countdown}
+              autoTune={settings.segmentation.autoTune}
+              personMaskAvailable={settings.segmentation.usePersonMask && segmenterStatus === 'ready'}
+              hasRoi={settings.roi !== null}
+              roiEditing={roiEditing}
+              onCaptureBackground={startBackgroundCountdown}
+              onRetune={returnToAuto}
+              onToggleRoiEditing={() => setRoiEditing((on) => !on)}
+              onClearRoi={() => updateSettings({ roi: null })}
+              ruler={ruler}
+              available={{ bar: knownLengthM.bar !== null, pads: knownLengthM.pads !== null, wheel: knownLengthM.wheel !== null, gap: knownLengthM.gap !== null, ruler: true }}
+              references={references}
+              onStartReference={startReference}
+              onCancelRuler={() => setRuler(null)}
+              onRulerLength={setRulerLength}
+              onRemoveReference={(i) => setReferences(references.filter((_, j) => j !== i))}
+              onRecalibrate={() => {
+                setReferences([]);
+                if (cal.keepBetweenSessions) updateSettings({ calibration: { ...cal, saved: [] } });
+                setCalibrationEpoch((n) => n + 1);
+              }}
             />
-          }
-          session={
-            <SessionSection
-              running={sessionRunning}
-              elapsedS={recorder.elapsedS(performance.now())}
-              hasTarget={activeTarget !== null}
+        </Sheet>
+        <Sheet open={sheet === 'settings'} title="Settings" onClose={() => setSheet(null)}>
+            <SettingsDrawer
+              settings={settings}
+              onChange={updateSettings}
+              cameras={cameraOptions}
+              cameraId={cameraId}
+              onRescan={retry}
+              stats={status === 'live' ? stats : null}
+              cameraLabel={activeLabel}
+              wakeLockActive={wakeLockActive}
+              segmenterStatus={segmenterStatus}
+              handStatus={gestureStart ? handStatus : null}
+              onBackToAuto={returnToAuto}
+              onPrintMarker={() => openMarkerPrintPage(settings.markerSizeCm)}
+              onClose={() => setSettingsOpen(false)}
+              persist={persist}
+              positionCount={positions.length}
               sessionCount={sessions.length}
-              onStart={startSession}
-              onStop={stopSession}
-              onHistory={() => setHistoryOpen(true)}
+              onBackup={backup}
+              onRestore={restore}
             />
-          }
-          countdown={countdown}
-          autoTune={settings.segmentation.autoTune}
-          personMaskAvailable={settings.segmentation.usePersonMask && segmenterStatus === 'ready'}
-          hasRoi={settings.roi !== null}
-          roiEditing={roiEditing}
-          onCaptureBackground={startBackgroundCountdown}
-          onRetune={returnToAuto}
-          onToggleRoiEditing={() => setRoiEditing((on) => !on)}
-          onClearRoi={() => updateSettings({ roi: null })}
-          ruler={ruler}
-          available={{ bar: knownLengthM.bar !== null, wheel: knownLengthM.wheel !== null, gap: knownLengthM.gap !== null, ruler: true }}
-          references={references}
-          onStartReference={startReference}
-          onCancelRuler={() => setRuler(null)}
-          onRulerLength={setRulerLength}
-          onRemoveReference={(i) => setReferences(references.filter((_, j) => j !== i))}
-          onRecalibrate={() => {
-            setReferences([]);
-            if (cal.keepBetweenSessions) updateSettings({ calibration: { ...cal, saved: [] } });
-            setCalibrationEpoch((n) => n + 1);
-          }}
-        />
+        </Sheet>
         {summary && <SessionSummary session={summary} onClose={() => setSummary(null)} />}
         {historyOpen && !summary && (
           <SessionHistory
@@ -806,28 +976,6 @@ export function App() {
           />
         )}
         {compareOpen && <CompareView positions={positions.filter((p) => p.kind === 'aero')} mirror={settings.mirror} onClose={() => setCompareOpen(false)} />}
-        {settingsOpen && (
-          <SettingsDrawer
-            settings={settings}
-            onChange={updateSettings}
-            cameras={cameraOptions}
-            cameraId={cameraId}
-            onRescan={retry}
-            stats={status === 'live' ? stats : null}
-            cameraLabel={activeLabel}
-            wakeLockActive={wakeLockActive}
-            segmenterStatus={segmenterStatus}
-            handStatus={gestureStart ? handStatus : null}
-            onBackToAuto={returnToAuto}
-            onPrintMarker={() => openMarkerPrintPage(settings.markerSizeCm)}
-            onClose={() => setSettingsOpen(false)}
-            persist={persist}
-            positionCount={positions.length}
-            sessionCount={sessions.length}
-            onBackup={backup}
-            onRestore={restore}
-          />
-        )}
         {notice && (
           <div className={`toast panel tone-${notice.tone}`} role={notice.tone === 'bad' ? 'alert' : 'status'}>
             <Icon name={notice.tone === 'bad' ? 'warning' : 'check'} />
@@ -846,17 +994,3 @@ function nextMaskView(view: MaskView): MaskView {
   return MASK_VIEWS[(MASK_VIEWS.indexOf(view) + 1) % MASK_VIEWS.length] ?? 'silhouette';
 }
 
-interface ToggleButtonProps {
-  label: string;
-  hotkey: string;
-  on: boolean;
-  onClick: () => void;
-}
-
-function ToggleButton({ label, hotkey, on, onClick }: ToggleButtonProps) {
-  return (
-    <button className={`btn btn-toggle${on ? ' on' : ''}`} aria-pressed={on} onClick={onClick} title={`${label} (${hotkey})`}>
-      {label} <kbd>{hotkey}</kbd>
-    </button>
-  );
-}

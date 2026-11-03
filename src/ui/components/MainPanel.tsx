@@ -7,7 +7,7 @@ import type { TuningState } from '../../vision/autoTune';
 import type { BackgroundState } from '../../vision/pipeline';
 import type { UV } from '../../vision/roi';
 import { AreaChart } from './AreaChart';
-import type { VisionStats } from './CameraStage';
+import type { CameraDistanceReading, VisionStats } from './CameraStage';
 
 const pxFormat = new Intl.NumberFormat('en-US', { maximumFractionDigits: 0 });
 
@@ -144,7 +144,7 @@ export function MainPanel(props: Props) {
   );
 
   return (
-    <aside className="sidebar panel main-panel">
+    <div className="main-panel">
       <section className="mp-section">
         <AreaMetric vision={vision} metersPerPixel={scale} />
         {vision && vision.history.length > 1 && <AreaChart points={vision.history} metersPerPixel={scale} />}
@@ -158,7 +158,7 @@ export function MainPanel(props: Props) {
       {props.session}
 
       {!setupFirst && setup}
-    </aside>
+    </div>
   );
 }
 
@@ -188,11 +188,12 @@ function AreaMetric({ vision, metersPerPixel }: { vision: VisionStats | null; me
   );
 }
 
-const KINDS: readonly ReferenceKind[] = ['bar', 'wheel', 'gap', 'ruler'];
+const KINDS: readonly ReferenceKind[] = ['bar', 'pads', 'wheel', 'gap', 'ruler'];
 const NEEDS: Record<ReferenceKind, string> = {
   bar: 'Enter the base bar width in Settings → Bike profile first.',
   wheel: 'Enter the tyre size in Settings → Bike profile first.',
-  gap: 'Enter the extension gap in Settings → Bike profile first.',
+  gap: 'Enter the extension tips width in Settings → Bike profile first.',
+  pads: 'Enter the arm pads width in Settings → Bike profile first.',
   ruler: '',
 };
 
@@ -260,6 +261,7 @@ function CalibrationStatus(props: Props) {
       ) : (
         <p className="hint">Looking for the marker… or click a bike part / ruler below.</p>
       )}
+      {vision && <p className="hint">{distanceText(vision.distance)}</p>}
       {cal && (
         <ul className="cal-sources">
           {cal.sources.map((s) => {
@@ -361,4 +363,17 @@ function TuningStatus({ backgroundReady, tuning, autoTune, personMaskAvailable }
         </p>
       );
   }
+}
+
+const DISTANCE_SOURCES: Record<CameraDistanceReading['source'], string> = {
+  'tips+bar': 'from the tips and the base bar',
+  marker: 'from the marker and your camera’s lens',
+  'marker (lens estimate)': 'rough: click the base bar and the extension tips once to learn your lens',
+  measured: 'tape-measured (Settings)',
+  default: 'assumed — show the marker to measure it',
+};
+
+/** "Camera 2.1 m from the bars · from the marker and your camera's lens". */
+function distanceText(d: CameraDistanceReading): string {
+  return `Camera ${d.meters.toFixed(2)} m from the bars · ${DISTANCE_SOURCES[d.source]}`;
 }

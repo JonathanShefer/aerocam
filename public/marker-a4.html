@@ -1,0 +1,24 @@
+<!doctype html><html><head><meta charset="utf-8"><title>AeroCam marker A4 (14 cm)</title>
+<style>
+  @page { size: A4 portrait; margin: 0; }
+  html, body { margin: 0; background: #fff; color: #111; font-family: system-ui, sans-serif; }
+  .sheet { width: 210mm; height: 296mm; box-sizing: border-box; padding: 30mm 0 0; display: flex; flex-direction: column; align-items: center; }
+  svg { display: block; }
+  .check { margin-top: 18mm; display: flex; flex-direction: column; align-items: center; font-size: 10pt; }
+  .bar { width: 100mm; height: 0; border-top: 0.4mm solid #111; position: relative; margin-bottom: 2mm; }
+  .bar::before, .bar::after { content: ""; position: absolute; top: -2.5mm; height: 4.6mm; border-left: 0.4mm solid #111; }
+  .bar::before { left: 0; } .bar::after { right: 0; }
+  ol { margin: 12mm 0 0; padding: 0 0 0 5mm; width: 150mm; font-size: 10pt; line-height: 1.5; }
+  @media screen { body { background: #ddd; } .sheet { background: #fff; margin: 12px auto; box-shadow: 0 2px 12px #0003; } }
+</style></head><body>
+<div class="sheet">
+  <!-- ArUco DICT_4X4_50 id 0: black square exactly 140 × 140 mm; the paper around it is the white border. -->
+  <svg xmlns="http://www.w3.org/2000/svg" width="140mm" height="140mm" viewBox="1 1 6 6" shape-rendering="crispEdges"><rect x="1" y="1" width="6" height="6" fill="#000"/><rect x="2" y="2" width="1" height="1" fill="#fff"/><rect x="4" y="2" width="1" height="1" fill="#fff"/><rect x="5" y="2" width="1" height="1" fill="#fff"/><rect x="3" y="3" width="1" height="1" fill="#fff"/><rect x="5" y="3" width="1" height="1" fill="#fff"/><rect x="4" y="4" width="1" height="1" fill="#fff"/><rect x="5" y="4" width="1" height="1" fill="#fff"/><rect x="4" y="5" width="1" height="1" fill="#fff"/></svg>
+  <div class="check"><div class="bar"></div>this line should measure exactly 10.0 cm</div>
+  <ol>
+    <li>Print at <b>100% / Actual size</b> — not "Fit to page". Don't cut into the white border around the square.</li>
+    <li>Measure one side of the <b>black square</b> (should be 14.0 cm) and type it in AeroCam → Settings → Calibration → marker size.</li>
+    <li>Glue it flat on cardboard and tape it to the front of the bike at bar height, facing the camera.</li>
+  </ol>
+</div>
+</body></html>

@@ -1,12 +1,13 @@
 import type { UV } from '../vision/roi';
 
 /** What a known length in the picture was: the bike's own rulers, or anything typed by hand. */
-export type ReferenceKind = 'bar' | 'wheel' | 'gap' | 'ruler';
+export type ReferenceKind = 'bar' | 'pads' | 'wheel' | 'gap' | 'ruler';
 
 export const REFERENCE_LABELS: Record<ReferenceKind, string> = {
   bar: 'Base bar',
+  pads: 'Arm pads',
   wheel: 'Front wheel',
-  gap: 'Extension gap',
+  gap: 'Extension tips',
   ruler: 'Ruler',
 };
 
@@ -16,13 +17,17 @@ export const REFERENCE_HELP: Record<ReferenceKind, { measure: string; click: str
     measure: 'Tape across the base bar (the horizontal bar the extensions bolt to), outer end to outer end, including bar-end plugs.',
     click: 'Click the very left end of the base bar, then the very right end, where it meets the air.',
   },
+  pads: {
+    measure: 'Across both arm-rest pads, outer edge to outer edge. They sit near the elbows, so this ruler is close to the body plane.',
+    click: 'Before you get on (elbows hide them): click the outer edge of the left pad, then the outer edge of the right one.',
+  },
   wheel: {
     measure: 'Type the tyre size printed on the front tyre (e.g. 700x25 or 25-622); the outer wheel height is worked out from it.',
     click: 'Click the top of the front tyre, then the bottom where it touches the trainer or floor.',
   },
   gap: {
-    measure: 'Inside gap between the two extension tips, in cm. Short, so it counts little in the result.',
-    click: 'Click the inner edge of the left extension tip, then the inner edge of the right one.',
+    measure: 'Across the two extension tips at the shifters, outer edge to outer edge, in cm. Short, so it counts little in the result.',
+    click: 'Click the outer edge of the left extension tip, then the outer edge of the right one.',
   },
   ruler: {
     measure: 'Any straight ruler or stick of known length, held level across the front of the bike at bar height.',
@@ -57,11 +62,32 @@ export interface CombinedScale {
 /** Agreement limit: beyond this the camera moved, a marker is tilted or a length is wrong. */
 export const AGREEMENT_LIMIT = 0.02;
 
-/** Scale from two clicked ends; null when too short to mean anything. */
-export function referenceSource(ref: Reference, cameraWidth: number, cameraHeight: number, id: string): ScaleSource | null {
+/** Camera lens to the base bar when the rider has not measured it, m (the middle of the 1.5–2.5 m setup). */
+export const DEFAULT_CAMERA_TO_BARS_M = 2;
+
+/**
+ * Every scale is stated in the base bar's plane (where the marker is taped). A ruler `aheadM` closer
+ * to the camera (negative = behind the bar) looks bigger by D / (D − ahead), so its m-per-px is
+ * scaled back by that much. Rulers implausibly close to the lens are left as they are.
+ */
+export function toBarPlane(metersPerPixel: number, aheadM: number, cameraToBarsM: number): number {
+  const fromLens = cameraToBarsM - aheadM;
+  if (!(cameraToBarsM > 0) || fromLens < 0.3) return metersPerPixel;
+  return (metersPerPixel * cameraToBarsM) / fromLens;
+}
+
+/** Scale from two clicked ends, moved to the base bar plane; null when too short to mean anything. */
+export function referenceSource(
+  ref: Reference,
+  cameraWidth: number,
+  cameraHeight: number,
+  id: string,
+  depth: { aheadM: number; cameraToBarsM: number } = { aheadM: 0, cameraToBarsM: DEFAULT_CAMERA_TO_BARS_M },
+): ScaleSource | null {
   const px = Math.hypot((ref.b.u - ref.a.u) * cameraWidth, (ref.b.v - ref.a.v) * cameraHeight);
   if (px < 10 || !(ref.lengthM > 0)) return null;
-  return { id, label: REFERENCE_LABELS[ref.kind], metersPerPixel: ref.lengthM / px, lengthPx: px };
+  const metersPerPixel = toBarPlane(ref.lengthM / px, depth.aheadM, depth.cameraToBarsM);
+  return { id, label: REFERENCE_LABELS[ref.kind], metersPerPixel, lengthPx: px };
 }
 
 /**

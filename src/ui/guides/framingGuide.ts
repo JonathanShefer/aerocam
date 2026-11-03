@@ -26,8 +26,8 @@ export interface FramingGuide {
 /** Safe-frame inset from each edge, as a fraction of the frame size. */
 export const SAFE_FRAME_INSET = 0.05;
 /** Shoulder band, as fractions of frame height. Camera at shoulder height → near the middle. */
-export const SHOULDER_BAND_TOP = 0.36;
-export const SHOULDER_BAND_BOTTOM = 0.5;
+export const SHOULDER_BAND_TOP = 0.3;
+export const SHOULDER_BAND_BOTTOM = 0.44;
 
 export function computeFramingGuide(width: number, height: number): FramingGuide {
   const insetX = width * SAFE_FRAME_INSET;

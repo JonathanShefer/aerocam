@@ -3,13 +3,18 @@ import { FpsMeter } from '../../camera/fpsMeter';
 import { watchVideoFrames } from '../../camera/videoFrames';
 import { MarkerTracker, type MarkerReading } from '../../calibration/markerTracker';
 import { combineScales, referenceSource, type CombinedScale, type Reference, type ScaleSource } from '../../calibration/combine';
+import { cameraDistance, focalFromDistance, type CameraDistance } from '../../calibration/distance';
+
+/** The distance and where it came from (a tape measure counts too). */
+export type CameraDistanceReading = { meters: number; source: CameraDistance['source'] | 'measured' };
 import { toCameraPixels, frameCoverage } from '../../metrics/area';
 import { AreaTracker, type AreaPoint } from '../../metrics/areaTracker';
 import type { StripCell } from '../../metrics/holdTracker';
 import type { RecordedTarget } from '../../metrics/targetRecorder';
 import type { TrainingController, TrainingReading } from '../../metrics/training';
 import type { HandDetector } from '../../vision/handDetector';
-import { GestureTrigger, type GestureState } from '../../vision/handGestures';
+import { GestureTrigger, type GestureState, type HandCommand } from '../../vision/handGestures';
+import { BarLineHandle } from './BarLineHandle';
 import type { MaskView } from '../../settings/settings';
 import type { TuningState } from '../../vision/autoTune';
 import type { BackgroundState, PipelineParams, VisionPipeline } from '../../vision/pipeline';
@@ -45,8 +50,12 @@ export interface VisionStats {
   training: TrainingReading;
   /** Zone per second, last 5 minutes. */
   strip: readonly StripCell[];
-  /** Hands-free start: open hands seen in the last check, and the hold progress. */
-  openHands: number;
+  /** Hand sign seen in the last check (null = none). */
+  handSign: HandCommand | null;
+  /** Top edge of the marker as a share of the frame height (null = not in view): the proposed bar line. */
+  markerTopV: number | null;
+  /** Camera lens to the base bar, and how it was found. */
+  distance: CameraDistanceReading;
   gesture: GestureState;
 }
 
@@ -81,6 +90,16 @@ interface Props {
   onRulerPoint: (point: UV) => void;
   /** Clicked known lengths (bike parts, ruler), combined with the marker. */
   references: readonly Reference[];
+  /** How far each kind of ruler sits in front of the base bar, m (negative = behind). */
+  referenceAheadM: Readonly<Record<Reference['kind'], number>>;
+  /** Camera lens to the base bar as measured by tape, m; null = work it out from the picture. */
+  measuredCameraToBarsM: number | null;
+  /** Extension tips ahead of the base bar, m (their raw scale against the bar gives the distance). */
+  tipsAheadM: number | null;
+  /** Learned lens (focal length / frame width); null = not learned yet. */
+  focalPerWidth: number | null;
+  /** The lens was worked out from tips + bar + marker: save it so the marker alone gives the distance next time. */
+  onLensLearned: (focalPerWidth: number) => void;
   useMarker: boolean;
   training: TrainingController;
   fillOpacity: number;
@@ -91,10 +110,14 @@ interface Props {
   onRecorded: (rec: RecordedTarget, snapshot: Blob | null) => void;
   /** Hand detector; null while loading or when the gesture start is off. */
   handDetector: HandDetector | null;
-  /** Look for the gesture now (off while a countdown or recording runs). */
+  /** Look for hand signs now (off while a countdown or recording runs). */
   gestureArmed: boolean;
-  /** Both open hands were held up. */
-  onGesture: () => void;
+  /** A hand sign was held for its full time. */
+  onGesture: (command: HandCommand) => void;
+  /** Base bar line set by the rider (share of the frame height); null = the marker's top edge. */
+  barLineV: number | null;
+  /** While checking the base bar: the line is shown as a draggable handle. */
+  barEdit: { v: number; onChange: (v: number) => void } | null;
 }
 
 /** Hands are checked this often (the recognizer costs ~10–20 ms, so not every frame). */
@@ -179,12 +202,14 @@ export function CameraStage(props: Props) {
     let image: ImageData | null = null;
     let pixels: Uint32Array | null = null;
     let smoothedMs = 0;
-    let latest: Omit<VisionStats, 'processingFps' | 'background' | 'tuning' | 'marker' | 'history' | 'training' | 'strip' | 'openHands' | 'gesture'> | null =
+    let latest: Omit<VisionStats, 'processingFps' | 'background' | 'tuning' | 'marker' | 'history' | 'training' | 'strip' | 'handSign' | 'gesture' | 'markerTopV' | 'distance'> | null =
       null;
     const fillColor = new FillColor();
     const gestureTrigger = new GestureTrigger();
     let lastGestureCheck = -Infinity;
-    let openHands = 0;
+    let handSign: HandCommand | null = null;
+    let markerTopV: number | null = null;
+    let distance: CameraDistanceReading = { meters: 2, source: 'default' };
 
     const stopWatching = watchVideoFrames(video, (now, n) => {
       cameraFps.addFrames(now, n);
@@ -203,13 +228,43 @@ export function CameraStage(props: Props) {
         // Four sides averaged and a 2 s median: at least as good as a ruler twice the side.
         sources.push({ id: 'marker', label: 'Marker', metersPerPixel: markerNow.metersPerPixel, lengthPx: 2 * markerNow.sidePx });
       }
+      // How far the camera is: tips vs bar, else the marker and the lens, else 2 m (tape measure wins).
+      const rawMpp = (kind: Reference['kind']) => {
+        const ref = p.references.find((r) => r.kind === kind);
+        return ref ? (referenceSource(ref, frame.cameraWidth, frame.cameraHeight, kind, { aheadM: 0, cameraToBarsM: 2 })?.metersPerPixel ?? null) : null;
+      };
+      const markerSideM = p.markerSizeCm / 100;
+      distance =
+        p.measuredCameraToBarsM !== null
+          ? { meters: p.measuredCameraToBarsM, source: 'measured' }
+          : cameraDistance({
+              barMpp: rawMpp('bar'),
+              tipsMpp: rawMpp('gap'),
+              tipsAheadM: p.tipsAheadM,
+              markerSidePx: markerNow.sidePx,
+              markerSizeM: markerSideM,
+              focalPerWidth: p.focalPerWidth,
+              cameraWidth: frame.cameraWidth,
+            });
+      // Two planes and the marker in one picture: that is the lens. Saved when it moved over 2 %.
+      if (distance.source === 'tips+bar' && markerNow.sidePx !== null && markerNow.status === 'locked') {
+        const lens = focalFromDistance(markerNow.sidePx, markerSideM, distance.meters) / frame.cameraWidth;
+        if (p.focalPerWidth === null || Math.abs(lens / p.focalPerWidth - 1) > 0.02) p.onLensLearned(lens);
+      }
       p.references.forEach((ref, i) => {
-        const s = referenceSource(ref, frame.cameraWidth, frame.cameraHeight, `ref-${i}`);
+        const s = referenceSource(ref, frame.cameraWidth, frame.cameraHeight, `ref-${i}`, {
+          aheadM: p.referenceAheadM[ref.kind],
+          cameraToBarsM: distance.meters,
+        });
         if (s) sources.push(s);
       });
       const calibration = combineScales(sources);
       const metersPerPixel = calibration?.metersPerPixel ?? null;
       const corners = markerNow.corners;
+      markerTopV = corners ? Math.min(corners[0].y, corners[1].y, corners[2].y, corners[3].y) / frame.cameraHeight : null;
+      // The rider's own line wins; otherwise the marker's top edge (taped at bar height).
+      const lineV = p.barLineV ?? markerTopV;
+      const markerSplit = lineV === null ? null : lineV * frame.height;
       const reading = training.update({
         t: now,
         areaPx: silhouettePx,
@@ -224,22 +279,21 @@ export function CameraStage(props: Props) {
           ? { x: (corners[0].x + corners[1].x + corners[2].x + corners[3].x) / 4, y: (corners[0].y + corners[1].y + corners[2].y + corners[3].y) / 4 }
           : null,
         // The marker sits at the front of the bike, at the bars: its top edge splits upper body from legs.
-        splitRow: corners
-          ? (Math.min(corners[0].y, corners[1].y, corners[2].y, corners[3].y) * frame.height) / frame.cameraHeight
-          : null,
+        splitRow: markerSplit,
       });
-      // Hands-free start: two open hands held up.
+      // Hands-free commands: open hands = record a target, thumb up / down = start / stop a session.
       if (p.handDetector && p.gestureArmed && !p.frozen && now - lastGestureCheck >= GESTURE_INTERVAL_MS) {
         lastGestureCheck = now;
         try {
-          openHands = p.handDetector.openHands(video, now);
+          handSign = p.handDetector.command(video, now);
         } catch (err) {
           console.error('Hand detection failed', err);
-          openHands = 0;
+          handSign = null;
         }
-        if (gestureTrigger.update(now, openHands)) p.onGesture();
+        const command = gestureTrigger.update(now, handSign);
+        if (command) p.onGesture(command);
       } else if (!p.handDetector || !p.gestureArmed) {
-        openHands = 0;
+        handSign = null;
         gestureTrigger.reset();
       }
       const recorded = training.takeRecording();
@@ -251,6 +305,9 @@ export function CameraStage(props: Props) {
         maskCanvas.height = frame.height;
         image = null;
       }
+      // Legs below the bars are not judged, so they are not painted either (whole-silhouette mode paints all).
+      const barRow =
+        p.zoneBasis !== 'upper' ? null : p.barEdit ? p.barEdit.v * frame.height : (training.splitRow() ?? markerSplit);
       if (p.showMask || p.roiEditing) {
         if (!image) {
           image = maskCtx.createImageData(frame.width, frame.height);
@@ -266,7 +323,7 @@ export function CameraStage(props: Props) {
           fill,
           why: fill !== null && p.showWhy && reading.zone !== null && reading.zone !== 'green' ? training.whyMask() : null,
           outline: fill !== null && p.showTargetOutline ? training.outlineMask() : null,
-          splitRow: fill !== null && p.zoneBasis === 'upper' ? training.splitRow() : null,
+          splitRow: barRow,
         });
         maskCtx.putImageData(image, 0, 0);
       } else {
@@ -277,7 +334,13 @@ export function CameraStage(props: Props) {
         overlay.width = frame.cameraWidth;
         overlay.height = frame.cameraHeight;
       }
-      drawCalibrationOverlay(overlayCtx, corners, p.rulerPoints);
+      drawCalibrationOverlay(
+        overlayCtx,
+        corners,
+        p.rulerPoints,
+        barRow !== null && p.showMask && !p.barEdit ? (barRow * frame.cameraHeight) / frame.height : null,
+        p.mirror,
+      );
 
       latest = {
         silhouettePx,
@@ -307,7 +370,9 @@ export function CameraStage(props: Props) {
           history: areaTracker.points().slice(),
           training: training.reading(),
           strip: training.strip().slice(),
-          openHands,
+          handSign,
+          markerTopV,
+          distance,
           gesture: gestureTrigger.state(),
         };
       }
@@ -384,6 +449,11 @@ export function CameraStage(props: Props) {
         <canvas ref={guideCanvasRef} className="stage-layer" />
         <canvas ref={overlayCanvasRef} className="stage-layer" />
       </div>
+      {props.barEdit && (
+        <div className="stage stage-ui" style={stageStyle}>
+          <BarLineHandle v={props.barEdit.v} onChange={props.barEdit.onChange} />
+        </div>
+      )}
     </div>
   );
 }

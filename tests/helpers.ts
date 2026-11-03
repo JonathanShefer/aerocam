@@ -1,4 +1,29 @@
+import { cpus, loadavg } from 'node:os';
 import type { Mask } from '../src/vision/maskOps';
+
+/**
+ * True when the machine is too loaded for a speed budget to mean anything (e.g. the live app is
+ * running the camera + MediaPipe in Chrome). Load averages lag those bursts, so either the 1-minute
+ * load above a third of the cores or the 5-minute load above half counts. Speed tests skip then.
+ */
+const [load1 = 0, load5 = 0] = loadavg();
+export const machineBusy = load1 > cpus().length / 3 || load5 > cpus().length / 2;
+
+/**
+ * Best (fastest) time of `fn` in ms. Other apps steal the CPU in bursts, so it keeps measuring
+ * until it has `minRuns` and either `maxRuns` or `maxMs` of trying: one quiet window is enough to
+ * show what the code itself costs.
+ */
+export function bestTimeMs(fn: () => void, minRuns = 20, maxRuns = 200, maxMs = 2500): number {
+  let best = Infinity;
+  const start = performance.now();
+  for (let i = 0; i < maxRuns && (i < minRuns || performance.now() - start < maxMs); i++) {
+    const t0 = performance.now();
+    fn();
+    best = Math.min(best, performance.now() - t0);
+  }
+  return best;
+}
 
 export function emptyMask(w: number, h: number): Mask {
   return new Uint8Array(w * h);

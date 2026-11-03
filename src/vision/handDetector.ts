@@ -1,11 +1,11 @@
 import { FilesetResolver, GestureRecognizer } from '@mediapipe/tasks-vision';
-import { isOpenHand, type DetectedHand } from './handGestures';
+import { handCommand, type DetectedHand, type HandCommand } from './handGestures';
 
 /** Served from public/ like the segmenter — nothing loads from the internet. */
 const WASM_PATH = `${import.meta.env.BASE_URL}mediapipe/wasm`;
 const MODEL_PATH = `${import.meta.env.BASE_URL}models/gesture_recognizer.task`;
 
-/** MediaPipe gesture recognizer → how many open hands are in view. */
+/** MediaPipe gesture recognizer → the hand command in view (open hands, thumb up / down). */
 export class HandDetector {
   private lastTimestamp = 0;
 
@@ -42,8 +42,8 @@ export class HandDetector {
     });
   }
 
-  openHands(source: HTMLVideoElement, timestampMs: number): number {
-    return this.detect(source, timestampMs).filter(isOpenHand).length;
+  command(source: HTMLVideoElement, timestampMs: number): HandCommand | null {
+    return handCommand(this.detect(source, timestampMs));
   }
 
   close(): void {

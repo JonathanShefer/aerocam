@@ -326,9 +326,10 @@ export class TrainingController {
     target: TrainingTarget,
     align: Alignment,
   ): { areaPx: number; headPx: number; widthPx: number; centerXPx: number | null } | null {
-    // No marker this frame: the target's bars line, mapped to where it lands now.
+    // Compare like with like: the target's own bars line, moved with the marker to where it lands
+    // now. A line the rider drags later applies to new recordings, never to an old target's area.
     const saved = target.upper ? align.scale * target.upper.splitRow + (align.dy * f.maskHeight) / f.cameraHeight : null;
-    const split = f.splitRow ?? saved;
+    const split = saved ?? f.splitRow;
     this.lastSplit = split;
     if (split === null) return null;
     const s = measureShape(f.silhouette, f.maskWidth, f.maskHeight, split);

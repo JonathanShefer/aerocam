@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { combineScales, depthFactor, referenceSource, wheelDiameterMm } from '../src/calibration/combine';
+import { combineScales, depthFactor, referenceSource, toBarPlane, wheelDiameterMm } from '../src/calibration/combine';
 
 describe('combining scale sources', () => {
   it('a clicked base bar gives meters per pixel', () => {
@@ -46,5 +46,30 @@ describe('tyre size and depth', () => {
     expect(depthFactor(200, 35)).toBeCloseTo(1.175, 10);
     expect(depthFactor(null, 35)).toBe(1);
     expect(depthFactor(200, null)).toBe(1);
+  });
+});
+
+describe('rulers at other depths', () => {
+  it('moves a nearer ruler back to the base bar plane: 25 cm ahead at 2 m looks 2/1.75 bigger', () => {
+    expect(toBarPlane(0.001, 0.25, 2)).toBeCloseTo((0.001 * 2) / 1.75, 12);
+    expect(toBarPlane(0.001, -0.04, 2)).toBeCloseTo((0.001 * 2) / 2.04, 12);
+    expect(toBarPlane(0.001, 0, 2)).toBe(0.001);
+  });
+
+  it('makes the Felt Shefer tips agree with its base bar', () => {
+    // Base bar 44 cm in the bar plane at 1.25 mm/px → 352 px. Tips 9 cm, 25 cm nearer at 2 m:
+    // they look 2/1.75 bigger → 9 / 1.25 × 2/1.75 = 82.3 px.
+    const barPx = 440 / 1.25;
+    const tipsPx = (90 / 1.25) * (2 / 1.75);
+    const bar = referenceSource({ kind: 'bar', a: { u: 0.2, v: 0.5 }, b: { u: 0.2 + barPx / 1280, v: 0.5 }, lengthM: 0.44 }, 1280, 720, 'bar')!;
+    const naive = referenceSource({ kind: 'gap', a: { u: 0.5, v: 0.4 }, b: { u: 0.5 + tipsPx / 1280, v: 0.4 }, lengthM: 0.09 }, 1280, 720, 'tips')!;
+    const tips = referenceSource({ kind: 'gap', a: { u: 0.5, v: 0.4 }, b: { u: 0.5 + tipsPx / 1280, v: 0.4 }, lengthM: 0.09 }, 1280, 720, 'tips', {
+      aheadM: 0.25,
+      cameraToBarsM: 2,
+    })!;
+    expect(bar.metersPerPixel).toBeCloseTo(0.00125, 9);
+    expect(naive.metersPerPixel / bar.metersPerPixel - 1).toBeCloseTo(-0.125, 6); // 12.5% off without depth
+    expect(tips.metersPerPixel).toBeCloseTo(0.00125, 9);
+    expect(combineScales([bar, tips])!.maxDeviation).toBeLessThan(1e-9);
   });
 });

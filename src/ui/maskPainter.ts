@@ -13,7 +13,6 @@ const SILHOUETTE = rgba(52, 211, 153, 150);
 const NEUTRAL = rgba(186, 198, 214, 120);
 const WHY = rgba(220, 20, 40, 235);
 const OUTLINE = rgba(255, 255, 255, 230);
-const SPLIT = rgba(165, 180, 252, 200);
 const BACKGROUND_ONLY = rgba(56, 189, 248, 160);
 const PERSON_ONLY = rgba(232, 121, 249, 160);
 const OUTSIDE_ROI = rgba(0, 0, 0, 120);
@@ -28,7 +27,7 @@ export interface TrainingPaint {
   fill: number | null;
   why: Mask | null;
   outline: Mask | null;
-  /** Bars line: above it is judged (upper body), below it the legs are ignored. */
+  /** Bars line (row): above it is judged (upper body); below it the legs are left unpainted. */
   splitRow?: number | null;
 }
 
@@ -45,8 +44,11 @@ export function paintMasks(
   const fill = training.fill ?? NEUTRAL;
   const { why, outline } = training;
   const { width, height, silhouetteMask, backgroundMask, personMask } = frame;
+  const split = training.splitRow;
+  const lastPaintedRow = split === null || split === undefined ? height : Math.round(split);
   for (let y = 0; y < height; y++) {
     const insideRows = y >= roi.y0 && y < roi.y1;
+    const legs = y > lastPaintedRow;
     for (let x = 0; x < width; x++) {
       const i = y * width + x;
       if (!insideRows || x < roi.x0 || x >= roi.x1) {
@@ -58,7 +60,8 @@ export function paintMasks(
           out[i] = CLEAR;
           break;
         case 'silhouette':
-          if (outline?.[i]) out[i] = OUTLINE;
+          if (legs) out[i] = CLEAR;
+          else if (outline?.[i]) out[i] = OUTLINE;
           else if (why?.[i]) out[i] = WHY;
           else out[i] = silhouetteMask[i] ? fill : CLEAR;
           break;
@@ -76,10 +79,5 @@ export function paintMasks(
         }
       }
     }
-  }
-  const split = training.splitRow;
-  if (split !== null && split !== undefined && view === 'silhouette') {
-    const y = Math.round(split);
-    if (y >= 0 && y < height) for (let x = 0; x < width; x += 1) if (x % 12 < 6) out[y * width + x] = SPLIT;
   }
 }

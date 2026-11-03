@@ -466,20 +466,6 @@ video.stage-layer {
   clip: rect(0 0 0 0);
 }
 
-@media (max-width: 900px) {
-  .main {
-    flex-direction: column;
-  }
-  .sidebar {
-    width: auto;
-  }
-  /* In a column the area has no height of its own: give it the camera's shape. */
-  .stage-area {
-    flex: none;
-    width: 100%;
-    aspect-ratio: 16 / 9;
-  }
-}
 
 /* Phase 2: segmentation */
 .stage.roi-editing {
@@ -1636,7 +1622,8 @@ input[type='range'] {
   *::after {
     animation-duration: 1ms !important;
     animation-iteration-count: 1 !important;
-    transition-duration: 1ms !important;
+    /* Gentler, not none: short cross-fades stay, movement is removed per component below. */
+    transition-duration: 120ms !important;
   }
 }
 
@@ -1695,4 +1682,651 @@ input[type='range'] {
   font-size: 12px;
   color: var(--bad-ink);
   white-space: pre-wrap;
+}
+
+/*
+ * Camera-first layout (2026-11-03): the camera fills the window; everything else floats over it
+ * as glass — a dock (top right), one coach card (bottom), a focus ring or countdown (centre) and
+ * sheets that slide in from the right edge and leave the same way.
+ *
+ * Motion: transform / opacity (and a small blur to materialize glass), strong ease-out curves,
+ * entries through @starting-style, exits through [data-closing] before unmount (usePresence).
+ */
+:root {
+  --ease-out: cubic-bezier(0.23, 1, 0.32, 1);
+  --ease-in-out: cubic-bezier(0.77, 0, 0.175, 1);
+  --ease-drawer: cubic-bezier(0.32, 0.72, 0, 1);
+  --glass: blur(32px) saturate(180%);
+  --glass-edge: inset 0 1px 0 rgba(255, 255, 255, 0.09);
+  --dock-w: 228px;
+}
+
+.app {
+  padding: 10px;
+  gap: 0;
+}
+
+.stage-area {
+  border-radius: 24px;
+}
+
+/* Brand, quietly, while no HUD sits up there. */
+.brand-mark {
+  position: absolute;
+  top: 20px;
+  left: 22px;
+  z-index: 2;
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  font-size: 15px;
+  font-weight: 650;
+  letter-spacing: -0.01em;
+  color: rgba(255, 255, 255, 0.92);
+  text-shadow: 0 1px 12px rgba(0, 0, 0, 0.45);
+  pointer-events: none;
+}
+
+/* Dock: the few app controls, one glass capsule. */
+.dock {
+  position: absolute;
+  top: 12px;
+  right: 12px;
+  z-index: 6;
+  display: flex;
+  gap: 4px;
+  padding: 5px;
+  border-radius: 999px;
+  background: var(--overlay);
+  -webkit-backdrop-filter: var(--glass);
+  backdrop-filter: var(--glass);
+  border: 1px solid var(--panel-edge);
+  box-shadow: var(--shadow), var(--glass-edge);
+}
+
+/* The dock steps left with an open sheet instead of hiding under it. */
+.dock {
+  transition: translate 440ms var(--ease-drawer);
+}
+
+.stage-area:has(~ .sheet:not([data-closing])) .dock {
+  translate: calc(-1 * min(380px, 100vw - 40px) - 10px) 0;
+}
+
+.stage-area:has(~ .sheet:not([data-closing])) .hud-top {
+  right: calc(min(380px, 100vw - 40px) + 22px + var(--dock-w));
+}
+
+.dock-btn {
+  height: 40px;
+  min-width: 40px;
+  padding: 0 12px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 8px;
+  border: 0;
+  border-radius: 999px;
+  background: transparent;
+  color: var(--text);
+  font: inherit;
+  font-size: 14px;
+  font-weight: 600;
+  letter-spacing: -0.005em;
+  cursor: pointer;
+  transition:
+    background-color 160ms ease,
+    color 160ms ease,
+    transform 160ms var(--ease-out);
+}
+
+.dock-btn:active {
+  transform: scale(0.95);
+}
+
+@media (hover: hover) and (pointer: fine) {
+  .dock-btn:hover {
+    background: var(--btn-hover);
+  }
+}
+
+.dock-btn.on {
+  background: var(--accent);
+  color: var(--accent-text);
+}
+
+.hud-top {
+  right: calc(12px + var(--dock-w));
+}
+
+/* Coach card: one instruction at a time, on the camera. */
+.coach {
+  position: absolute;
+  left: 50%;
+  bottom: 42px;
+  z-index: 4;
+  width: min(1180px, calc(100% - 32px));
+  translate: -50% 0;
+  padding: clamp(16px, 2.2vw, 30px) clamp(20px, 3vw, 40px) clamp(18px, 2.4vw, 34px);
+  border-radius: clamp(24px, 2.6vw, 36px);
+  background: var(--overlay);
+  -webkit-backdrop-filter: var(--glass);
+  backdrop-filter: var(--glass);
+  border: 1px solid var(--panel-edge);
+  box-shadow: var(--shadow), var(--glass-edge);
+  transform-origin: 50% 100%;
+  transition:
+    opacity 260ms var(--ease-out),
+    transform 340ms var(--ease-out),
+    filter 260ms var(--ease-out);
+}
+
+@starting-style {
+  .coach {
+    opacity: 0;
+    transform: translateY(18px) scale(0.97);
+    filter: blur(8px);
+  }
+}
+
+.coach[data-closing] {
+  opacity: 0;
+  transform: translateY(18px) scale(0.97);
+  filter: blur(8px);
+  pointer-events: none;
+}
+
+.coach-steps {
+  display: flex;
+  gap: 6px;
+  margin: 0 0 12px;
+  padding: 0;
+  list-style: none;
+}
+
+.coach[data-place='top'] {
+  top: 176px;
+  bottom: auto;
+  transform-origin: 50% 0;
+}
+
+.coach-step {
+  flex: 1;
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.coach-step-bar {
+  position: relative;
+  height: clamp(3px, 0.4vw, 5px);
+  border-radius: 3px;
+  background: rgba(255, 255, 255, 0.14);
+  overflow: hidden;
+}
+
+.coach-step-bar::after {
+  content: '';
+  position: absolute;
+  inset: 0;
+  border-radius: inherit;
+  background: var(--accent-ink);
+  transform: scaleX(0);
+  transform-origin: left center;
+  transition: transform 520ms var(--ease-out);
+}
+
+.coach-step[data-state='done'] .coach-step-bar::after,
+.coach-step[data-state='now'] .coach-step-bar::after {
+  transform: scaleX(1);
+}
+
+.coach-step[data-state='done'] .coach-step-bar::after {
+  opacity: 0.55;
+}
+
+.coach-step-label {
+  display: inline-flex;
+  align-items: center;
+  gap: 3px;
+  overflow: hidden;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+  font-size: clamp(11px, 1.1vw, 16px);
+  font-weight: 600;
+  letter-spacing: 0.01em;
+  color: var(--muted);
+  transition: color 240ms ease;
+}
+
+.coach-step[data-state='now'] .coach-step-label {
+  color: var(--text);
+}
+
+.coach-content {
+  transition:
+    opacity 280ms var(--ease-out),
+    transform 340ms var(--ease-out),
+    filter 280ms var(--ease-out);
+}
+
+@starting-style {
+  .coach-content {
+    opacity: 0;
+    transform: translateY(8px);
+    filter: blur(6px);
+  }
+}
+
+.coach-title {
+  margin: 0;
+  font-size: clamp(32px, 5.2vw, 76px);
+  font-weight: 700;
+  line-height: 1.04;
+  letter-spacing: -0.03em;
+  text-wrap: balance;
+}
+
+.coach-detail {
+  margin: 0.5em 0 0;
+  max-width: 48ch;
+  font-size: clamp(18px, 2.2vw, 32px);
+  line-height: 1.3;
+  letter-spacing: -0.01em;
+  color: var(--text-2);
+  text-wrap: pretty;
+}
+
+.coach-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 12px;
+  margin-top: clamp(14px, 1.8vw, 26px);
+}
+
+.coach-btn {
+  height: clamp(42px, 4.6vw, 64px);
+  padding: 0 clamp(20px, 2.4vw, 32px);
+  border-radius: 999px;
+  font-size: clamp(15px, 1.6vw, 22px);
+  font-weight: 650;
+}
+
+/* Base bar check: the bike is what you look at, so the card stays compact up top. */
+.coach[data-place='top'] {
+  width: min(760px, calc(100% - 32px));
+  padding: 14px 20px 16px;
+}
+
+.coach[data-place='top'] .coach-title {
+  font-size: clamp(22px, 2.6vw, 34px);
+}
+
+.coach[data-place='top'] .coach-detail {
+  font-size: clamp(15px, 1.4vw, 19px);
+}
+
+.coach[data-place='top'] .coach-btn {
+  height: 44px;
+  font-size: 16px;
+}
+
+/* Focus: a countdown or a filling ring in the middle of the camera. */
+.focus {
+  position: absolute;
+  inset: 0;
+  z-index: 3;
+  display: grid;
+  place-content: center;
+  justify-items: center;
+  gap: 16px;
+  pointer-events: none;
+  transition: opacity 240ms var(--ease-out);
+}
+
+@starting-style {
+  .focus {
+    opacity: 0;
+  }
+}
+
+.focus-count {
+  font-size: clamp(160px, 38vh, 380px);
+  font-weight: 700;
+  line-height: 0.9;
+  letter-spacing: -0.045em;
+  font-variant-numeric: tabular-nums;
+  color: #fff;
+  text-shadow: 0 10px 50px rgba(0, 0, 0, 0.5);
+  transition:
+    opacity 280ms var(--ease-out),
+    transform 420ms var(--ease-out),
+    filter 280ms var(--ease-out);
+}
+
+@starting-style {
+  .focus-count {
+    opacity: 0;
+    transform: scale(1.3);
+    filter: blur(10px);
+  }
+}
+
+.focus-caption {
+  display: inline-flex;
+  align-items: baseline;
+  gap: 8px;
+  padding: 10px 18px;
+  border-radius: 999px;
+  background: var(--overlay);
+  -webkit-backdrop-filter: var(--glass);
+  backdrop-filter: var(--glass);
+  border: 1px solid var(--panel-edge);
+  box-shadow: var(--shadow), var(--glass-edge);
+  font-size: clamp(20px, 2.6vw, 36px);
+  font-weight: 650;
+  letter-spacing: -0.015em;
+  padding: 0.45em 0.9em;
+}
+
+.focus-caption strong {
+  font-weight: 700;
+}
+
+.focus-ring {
+  position: relative;
+  width: clamp(170px, 32vh, 300px);
+  aspect-ratio: 1;
+  display: grid;
+  place-items: center;
+  border-radius: 50%;
+  background: var(--overlay);
+  -webkit-backdrop-filter: var(--glass);
+  backdrop-filter: var(--glass);
+  box-shadow: var(--shadow), var(--glass-edge);
+  transition:
+    opacity 260ms var(--ease-out),
+    transform 380ms var(--ease-out);
+}
+
+@starting-style {
+  .focus-ring {
+    opacity: 0;
+    transform: scale(0.9);
+  }
+}
+
+.focus-ring svg {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  transform: rotate(-90deg);
+}
+
+.focus-ring-track,
+.focus-ring-fill {
+  fill: none;
+  stroke-width: 6;
+}
+
+.focus-ring-track {
+  stroke: rgba(255, 255, 255, 0.14);
+}
+
+.focus-ring-fill {
+  stroke: var(--accent-ink);
+  stroke-linecap: round;
+  /* Readings arrive 4× a second: glide between them instead of stepping. */
+  transition: stroke-dashoffset 260ms linear;
+}
+
+.focus-rec .focus-ring-fill {
+  stroke: var(--bad);
+}
+
+/* A 15 s recording: the rider is watching their own outline, so the ring keeps low and small. */
+.focus-rec {
+  place-content: end center;
+  padding-bottom: 44px;
+  gap: 10px;
+}
+
+.focus-rec .focus-ring {
+  width: clamp(88px, 13vh, 120px);
+}
+
+.focus-rec .focus-ring-center {
+  font-size: clamp(28px, 4.5vh, 40px);
+}
+
+.focus-ring-center {
+  font-size: clamp(56px, 11vh, 110px);
+  font-weight: 700;
+  letter-spacing: -0.03em;
+  font-variant-numeric: tabular-nums;
+  color: var(--text);
+}
+
+/* Sheets: slide in from the right edge, leave the same way. */
+.sheet {
+  position: absolute;
+  top: 10px;
+  right: 10px;
+  bottom: 10px;
+  z-index: 10;
+  width: min(380px, calc(100% - 20px));
+  display: flex;
+  flex-direction: column;
+  border-radius: 26px;
+  background: var(--panel-strong);
+  -webkit-backdrop-filter: var(--glass);
+  backdrop-filter: var(--glass);
+  border: 1px solid var(--panel-edge);
+  box-shadow: var(--shadow), var(--glass-edge);
+  overflow: hidden;
+  outline: none;
+  transition:
+    transform 440ms var(--ease-drawer),
+    opacity 300ms var(--ease-out);
+}
+
+@starting-style {
+  .sheet {
+    transform: translateX(calc(100% + 24px));
+    opacity: 0.4;
+  }
+}
+
+.sheet[data-closing] {
+  transform: translateX(calc(100% + 24px));
+  opacity: 0.4;
+  pointer-events: none;
+  transition-duration: 360ms, 260ms;
+}
+
+.sheet-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  padding: 16px 14px 8px 22px;
+}
+
+.sheet-head h2 {
+  margin: 0;
+  font-size: 22px;
+  font-weight: 700;
+  letter-spacing: -0.022em;
+}
+
+.sheet-body {
+  flex: 1;
+  min-height: 0;
+  overflow-y: auto;
+  overscroll-behavior: contain;
+  padding: 4px 20px 20px;
+  /* Content fades under the header instead of a hard divider. */
+  mask-image: linear-gradient(to bottom, transparent 0, #000 14px);
+}
+
+.btn-round {
+  width: 36px;
+  height: 36px;
+  padding: 0;
+  display: grid;
+  place-items: center;
+  border-radius: 50%;
+}
+
+.sheet .main-panel {
+  display: flex;
+  flex-direction: column;
+  gap: 18px;
+  padding: 0;
+}
+
+.settings-body {
+  display: flex;
+  flex-direction: column;
+}
+
+/* Sections arrive one after another as the sheet slides in (only on open). */
+.sheet .main-panel > *,
+.sheet .settings-body > * {
+  animation: sheet-item 460ms var(--ease-out) both;
+}
+
+.sheet .main-panel > :nth-child(2),
+.sheet .settings-body > :nth-child(2) {
+  animation-delay: 40ms;
+}
+
+.sheet .main-panel > :nth-child(3),
+.sheet .settings-body > :nth-child(3) {
+  animation-delay: 80ms;
+}
+
+.sheet .main-panel > :nth-child(n + 4),
+.sheet .settings-body > :nth-child(n + 4) {
+  animation-delay: 120ms;
+}
+
+@keyframes sheet-item {
+  from {
+    opacity: 0;
+    transform: translateX(14px);
+  }
+}
+
+/* Base bar line handle: in an unmirrored layer the same size as the stage. */
+.stage-ui {
+  position: absolute;
+  pointer-events: none;
+}
+
+.bar-handle {
+  position: absolute;
+  left: 0;
+  right: 0;
+  height: 48px;
+  margin-top: -24px;
+  display: flex;
+  align-items: center;
+  justify-content: flex-end;
+  padding-right: 16px;
+  pointer-events: auto;
+  cursor: ns-resize;
+  touch-action: none;
+  outline: none;
+  transition: opacity 300ms var(--ease-out);
+}
+
+@starting-style {
+  .bar-handle {
+    opacity: 0;
+  }
+}
+
+.bar-handle-line {
+  position: absolute;
+  left: 0;
+  right: 0;
+  top: 50%;
+  height: 3px;
+  margin-top: -1.5px;
+  background: repeating-linear-gradient(90deg, #fff 0 14px, transparent 14px 22px);
+  filter: drop-shadow(0 0 1px rgba(15, 23, 42, 0.9)) drop-shadow(0 2px 6px rgba(0, 0, 0, 0.45));
+}
+
+.bar-handle-grip {
+  position: relative;
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 8px 14px;
+  border-radius: 999px;
+  background: var(--accent);
+  color: var(--accent-text);
+  font-size: 14px;
+  font-weight: 650;
+  box-shadow: 0 8px 24px rgba(0, 0, 0, 0.4);
+  transition: transform 180ms var(--ease-out);
+}
+
+.bar-handle.dragging .bar-handle-grip,
+.bar-handle:active .bar-handle-grip {
+  transform: scale(1.06);
+}
+
+.bar-handle:focus-visible .bar-handle-grip {
+  outline: 2px solid #fff;
+  outline-offset: 2px;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  @starting-style {
+    .coach,
+    .coach-content,
+    .focus-count,
+    .focus-ring,
+    .sheet {
+      transform: none;
+      filter: none;
+    }
+  }
+
+  .coach[data-closing],
+  .sheet[data-closing] {
+    transform: none;
+    filter: none;
+  }
+
+  .sheet .main-panel > *,
+  .sheet .settings-body > * {
+    animation: none;
+  }
+}
+
+@media (prefers-reduced-transparency: reduce) {
+  .dock,
+  .coach,
+  .sheet,
+  .focus-caption,
+  .focus-ring {
+    -webkit-backdrop-filter: none;
+    backdrop-filter: none;
+    background: var(--panel-strong);
+  }
+}
+
+@media (max-width: 900px) {
+  :root {
+    --dock-w: 0px;
+  }
+
+  .hud-top {
+    top: 64px;
+  }
 }

@@ -16,6 +16,8 @@ interface Props {
   depth: number;
   /** The target was recorded with other mask settings: its edges differ a little from today's. */
   detectionChanged: boolean;
+  /** The setup guide or a countdown is talking: hide cues and notes so only one voice speaks. */
+  quiet?: boolean;
 }
 
 const PAUSED_CSS = 'rgba(148, 163, 184, 0.35)';
@@ -52,7 +54,7 @@ function sideways(px: number | null, mpp: number | null): string {
  * Over the video while a target is active: how far you are from your most compact position,
  * and in which direction. Five-minute zone strip at the bottom.
  */
-export function TrainingHud({ reading, strip, targetName, metersPerPixel: barsScale, depth, detectionChanged }: Props) {
+export function TrainingHud({ reading, strip, targetName, metersPerPixel: barsScale, depth, detectionChanged, quiet = false }: Props) {
   const { delta, zone, hold, shape } = reading;
   // Head, shoulders and elbows sit behind the bars: farther away, so each pixel there is longer.
   const metersPerPixel = barsScale === null ? null : barsScale * depth;
@@ -102,40 +104,44 @@ export function TrainingHud({ reading, strip, targetName, metersPerPixel: barsSc
         </div>
         <InPosition hold={hold} kind={reading.kind} perfect={zone === 'green'} />
       </div>
-      {cue && (
-        <div className={`hud-cue zone-${zone}`} role="status">
-          <Icon name={CUE_ICON[cue.kind]} size={28} />
-          {cueText(cue)}
-        </div>
-      )}
-      {!cue && reading.newBest && (
-        <div className="hud-cue hud-cue-best" role="status">
-          <Icon name="star" size={24} />
-          More compact than your target for 30 s — press T to record it
-        </div>
-      )}
-      {apart && !live && !reading.onBreak && (
-        <div className="hud-paused hud-kind" style={{ borderColor: CELL_CSS[apart] }}>
-          {KIND_LABELS[apart]} — {apart === 'climb' ? 'not counted' : 'counted apart'}
-          <span className="hud-paused-sub">Back on the extensions and it counts again</span>
-        </div>
-      )}
-      {reading.onBreak ? (
-        <div className="hud-paused">
-          Break — not counted
-          <span className="hud-paused-sub">Back in green for 2 s ends it · P</span>
-        </div>
-      ) : (
-        !measured && <div className="hud-paused">Paused — get back on the bike in view</div>
-      )}
-      {delta?.basis === 'px' ? (
-        <div className="hud-note">Comparing pixels (not calibrated) — keep the camera exactly where it was</div>
-      ) : (
-        detectionChanged && (
-          <div className="hud-note">
-            Detection settings changed since {targetName} was recorded — it may read a few % off. Record it again for a fair match.
-          </div>
-        )
+      {!quiet && (
+        <>
+          {cue && (
+            <div className={`hud-cue zone-${zone}`} role="status">
+              <Icon name={CUE_ICON[cue.kind]} size={28} />
+              {cueText(cue)}
+            </div>
+          )}
+          {!cue && reading.newBest && (
+            <div className="hud-cue hud-cue-best" role="status">
+              <Icon name="star" size={24} />
+              More compact than your target for 30 s — press T to record it
+            </div>
+          )}
+          {apart && !live && !reading.onBreak && (
+            <div className="hud-paused hud-kind" style={{ borderColor: CELL_CSS[apart] }}>
+              {KIND_LABELS[apart]} — {apart === 'climb' ? 'not counted' : 'counted apart'}
+              <span className="hud-paused-sub">Back on the extensions and it counts again</span>
+            </div>
+          )}
+          {reading.onBreak ? (
+            <div className="hud-paused">
+              Break — not counted
+              <span className="hud-paused-sub">Back in green for 2 s ends it · P</span>
+            </div>
+          ) : (
+            !measured && <div className="hud-paused">Paused — get back on the bike in view</div>
+          )}
+          {delta?.basis === 'px' ? (
+            <div className="hud-note">Comparing pixels (not calibrated) — keep the camera exactly where it was</div>
+          ) : (
+            detectionChanged && (
+              <div className="hud-note">
+                Detection settings changed since {targetName} was recorded — it may read a few % off. Record it again for a fair match.
+              </div>
+            )
+          )}
+        </>
       )}
       <ZoneStrip strip={strip} />
     </>

@@ -482,3 +482,68 @@ User asked for a full pass (security, code, design, logic, storage) with the new
 
 **Still to check on the bike:** everything above with a real camera — cue thresholds, hysteresis feel, steadiness
 warning level, background adaptation over a long ride, Settings → Your data → Back up everything.
+
+## 7k. First real-camera session feedback (2026-11-03)
+
+- **Out-of-green beep off by default** (it beeped while setting up); settings saved before `LIMITS_VERSION` 3
+  get it switched off once. When switched on it only cues while a session runs.
+- **Legs not painted:** below the base bar line (marker top edge, else the target's stored line) the overlay is
+  left clear in upper-body mode; a dashed white "BASE BAR" line with a dark backing marks it (`calibrationOverlay.ts`).
+- **Hand signs, each held 3 s** (`handCommand` + `GestureTrigger` in `vision/handGestures.ts`, a 450 ms dropout is
+  forgiven): both open hands → 3-2-1 → 15 s recording → saved as the active aero target; thumb up → start a session
+  (clocks reset); thumb down → stop it. The HUD shows "Start session — hold 2 s".
+- Shoulder guide band moved up to 30–44 % of the frame height. A4 marker page `public/marker-a4.html` (14 cm, true
+  size, 10 cm check line). Speed tests skip when the machine is busy (`machineBusy` in `tests/helpers.ts`).
+- Marker can come off after calibration (fan wind): the scale stays ("hidden"); keep it on while recording a target.
+
+## 7l. Camera-first guided UI (2026-11-03, user: "stunning, Apple-like, smooth")
+
+- **Layout:** the camera fills the window. Floating glass on top: a dock (Positions / Full screen / Settings, top
+  right, slides left with an open sheet), the HUD, one **coach card** (bottom) and a **focus** overlay (centre).
+  The old side panel and the Settings drawer are now right-edge **sheets** (`Sheet.tsx`) that slide in and leave the
+  same way; the Positions sheet opens by itself for a target name or a ruler length and closes while clicking ruler ends.
+- **Guide** (`ui/guideFlow.ts`, pure, tested): Clear → Base bar → Get on → Calibrate (or "go on in pixels") → Target →
+  Ride; null during a session (camera left clear). The card shows one instruction + one button; text changes arrive
+  with a blur-fade. It steps aside for a countdown/ring and for an open sheet (one voice at a time). HUD cues and notes
+  are hidden while it talks (`quiet`).
+- **Base bar check** (between steps 1 and 2): a draggable line (`BarLineHandle.tsx`: 1:1 with grab offset, pointer
+  capture, arrow keys) proposed at the marker's top edge; the card moves to the top for this step. Untouched while the
+  marker is seen → follow the marker live; dragged → that line for the session. Recapturing the background asks again.
+- **Comparisons always use the target's own bars line** (moved with the marker), so a line dragged later only affects
+  new recordings (`training.ts`, tested).
+- **Focus overlay:** countdown numerals land with a settle; held hand signs and recording show a filling ring (the
+  15 s recording ring sits low and small so the rider sees the outline).
+- **Motion system:** `--ease-out` / `--ease-drawer` tokens, transform/opacity (+ small blur to materialize glass),
+  `@starting-style` entries, `[data-closing]` exits before unmount (`usePresence`), reduced motion = short fades
+  without movement, reduced transparency = solid glass.
+- **Bike profile:** "Felt Shefer" filled once (base bar 44, extension tips 9 outer-to-outer, arm pads 31.5 —
+  new `pads` reference, click before getting on). Bike name field in Settings.
+- Checked with the demo rider in the browser: flow, drag, sheets enter/exit (mid-exit transform verified), 255 tests,
+  build. Not checked on the bike.
+- **Depth of each bike ruler (2026-11-03, measured from above):** pads' front edge sits right over the base bar
+  and they are 8 cm deep → centre 4 cm behind; shifters 25 cm ahead of the pad edge → 25 cm ahead of the bar.
+  Every ruler is moved to the base bar plane before combining (`toBarPlane`: × D / (D − ahead), D = camera to
+  bars, measured in Settings or 2 m by default) — before, the 9 cm tips read ~12.5 % off and pulled the scale.
+  Settings fields "Tips ahead of / Pads behind the base bar"; filled once for the Felt Shefer profile.
+- Coach card and focus sized for reading from the saddle (title up to 76 px, countdown up to 380 px); the base bar
+  check keeps a compact card at the top so the bike stays visible.
+- **Camera distance, no tape (user: "you work it out every time"):** `calibration/distance.ts` (pure, tested,
+  pinhole model). Tips vs base bar raw scales → D = ahead·r/(r−1); that plus the marker in the same picture teaches
+  the lens (`calibration.focalPerWidth`, saved, one value — re-learn after switching cameras); from then on the marker
+  alone gives D each session (D = f·S/side). Before the lens is learned: a typical 70° webcam (rough, says so);
+  without the marker: 2 m. A tape value in Settings still overrides. D feeds the per-ruler depth correction and the
+  HUD's body depth factor; the Positions sheet shows "Camera X m from the bars · source".
+
+## 7m. Intro page (2026-11-03)
+
+- `design/intro/index.html`: the landing page, served only by the dev server at `/design/intro/` (never in a build
+  or the hosted demo). Hero photo + smoke → a frame opens → the Higgsfield camera turn (`img/ref/orbit.mp4`, first
+  2.6 s, plays once by itself) → front view → green rider fill (mask from the app's segmenter) → stops there. Then
+  How it works (with the second green card), and an outdoor finish. Film grain over everything.
+- `img/ref/` holds reference media from the web / Instagram and the user's own sheet: **git-ignored, local only,
+  never publish.** `img/photo*.jpg` + masks are Unsplash (free licence).
+- Entering the app: `src/ui/startChoice.ts` (pure, tested). In dev, a new browser session at `/` redirects to the
+  intro; its buttons go to `/?start=camera` (real camera, drops the demo rider) or `/?start=demo`; the choice is
+  saved like any camera choice and `sessionStorage['aerocam.entered']` skips the intro until the window closes.
+- Higgsfield (free plan): only `minimax_h3_max` generates (7.5 credits for 5 s 480p with start + end frames);
+  2.5 credits left. A corrected orbit (same distance, full turn to the front) is ready to send after a top-up.

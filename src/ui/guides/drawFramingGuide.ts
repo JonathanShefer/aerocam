@@ -69,7 +69,8 @@ export function drawFramingGuide(ctx: CanvasRenderingContext2D, guide: FramingGu
   ctx.restore();
 }
 
-function drawLabel(
+/** Text that reads correctly after the stage's CSS mirror flip, at the same visual side. */
+export function drawLabel(
   ctx: CanvasRenderingContext2D,
   text: string,
   x: number,

@@ -1,9 +1,17 @@
-/** Hold both open hands (10 fingers) this long to trigger. */
-export const GESTURE_HOLD_MS = 800;
-/** After a trigger, hands must be down this long before the next one can start. */
+/** Hold a hand sign this long to give its command (long enough that it never fires by accident). */
+export const GESTURE_HOLD_MS = 3000;
+/** A sign missing from a check or two (≤ this long) does not restart the hold. */
+export const GESTURE_GAP_MS = 450;
+/** After a command, hands must be down this long before the next one can start. */
 export const GESTURE_RELEASE_MS = 1000;
-/** "Open_Palm" score that counts as an open hand. */
+/** Recognizer score that counts for "Open_Palm", "Thumb_Up" and "Thumb_Down". */
 export const OPEN_PALM_SCORE = 0.6;
+
+/**
+ * Commands given by hand from the bike: both hands open (10 fingers) = record a target,
+ * thumb up = start a session, thumb down = stop it.
+ */
+export type HandCommand = 'record' | 'start-session' | 'stop-session';
 
 export interface Landmark {
   x: number;
@@ -46,19 +54,29 @@ export function isOpenHand(hand: DetectedHand): boolean {
   return (hand.gesture === 'Open_Palm' && hand.score >= OPEN_PALM_SCORE) || countExtendedFingers(hand.landmarks) === 5;
 }
 
+/** The command the hands in view are giving, or null. Two open hands win over a thumb. */
+export function handCommand(hands: readonly DetectedHand[]): HandCommand | null {
+  if (hands.filter(isOpenHand).length >= 2) return 'record';
+  const sign = (name: string) => hands.some((h) => h.gesture === name && h.score >= OPEN_PALM_SCORE);
+  if (sign('Thumb_Up')) return 'start-session';
+  if (sign('Thumb_Down')) return 'stop-session';
+  return null;
+}
+
 export type GestureState =
   | { status: 'idle' }
-  /** Both hands open, holding: progress 0..1 to the trigger. */
-  | { status: 'holding'; progress: number }
-  /** Triggered; waiting for the hands to go down. */
+  /** A sign is held: progress 0..1 to giving its command. */
+  | { status: 'holding'; command: HandCommand; progress: number }
+  /** Command given; waiting for the hands to go down. */
   | { status: 'cooldown' };
 
 /**
- * Two open hands held for 0.8 s → one trigger. Then the hands must go down for 1 s before it can
- * trigger again, so holding them up never fires twice.
+ * A sign held for 3 s → its command, once. A check or two without the sign is forgiven (the
+ * recognizer blinks); a different sign restarts the hold. After a command the hands must go down
+ * for 1 s before the next one, so holding a sign up never fires twice.
  */
 export class GestureTrigger {
-  private holdStart: number | null = null;
+  private holding: { command: HandCommand; since: number; lastSeen: number } | null = null;
   private cooling = false;
   private releaseStart: number | null = null;
   private current: GestureState = { status: 'idle' };
@@ -66,10 +84,11 @@ export class GestureTrigger {
   constructor(
     private readonly holdMs = GESTURE_HOLD_MS,
     private readonly releaseMs = GESTURE_RELEASE_MS,
+    private readonly gapMs = GESTURE_GAP_MS,
   ) {}
 
   reset(): void {
-    this.holdStart = null;
+    this.holding = null;
     this.cooling = false;
     this.releaseStart = null;
     this.current = { status: 'idle' };
@@ -79,11 +98,10 @@ export class GestureTrigger {
     return this.current;
   }
 
-  /** Feed one detection result; returns true exactly once per gesture. */
-  update(t: number, openHands: number): boolean {
-    const both = openHands >= 2;
+  /** Feed one check; returns the command exactly once per held sign. */
+  update(t: number, command: HandCommand | null): HandCommand | null {
     if (this.cooling) {
-      if (both) this.releaseStart = null;
+      if (command) this.releaseStart = null;
       else {
         this.releaseStart ??= t;
         if (t - this.releaseStart >= this.releaseMs) {
@@ -92,22 +110,24 @@ export class GestureTrigger {
         }
       }
       this.current = this.cooling ? { status: 'cooldown' } : { status: 'idle' };
-      return false;
+      return null;
     }
-    if (!both) {
-      this.holdStart = null;
+    if (command && command !== this.holding?.command) this.holding = { command, since: t, lastSeen: t };
+    else if (command && this.holding) this.holding.lastSeen = t;
+    else if (!command && this.holding && t - this.holding.lastSeen > this.gapMs) this.holding = null;
+    if (!this.holding) {
       this.current = { status: 'idle' };
-      return false;
+      return null;
     }
-    this.holdStart ??= t;
-    const progress = Math.min(1, (t - this.holdStart) / this.holdMs);
-    if (progress >= 1) {
-      this.holdStart = null;
+    const progress = Math.min(1, (t - this.holding.since) / this.holdMs);
+    if (progress >= 1 && command) {
+      const given = this.holding.command;
+      this.holding = null;
       this.cooling = true;
       this.current = { status: 'cooldown' };
-      return true;
+      return given;
     }
-    this.current = { status: 'holding', progress };
-    return false;
+    this.current = { status: 'holding', command: this.holding.command, progress };
+    return null;
   }
 }

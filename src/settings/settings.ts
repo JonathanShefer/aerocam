@@ -73,8 +73,10 @@ export interface TrainingSettings {
 /**
  * 2: limits doubled for the upper body (the same head lift is about twice the % of the smaller
  * upper-body area). Limits saved under version 1 that were never moved from 2 / 5 are upgraded.
+ * 3: the out-of-green beep defaults off (it went off while setting up); switched off once for
+ * settings saved before.
  */
-export const LIMITS_VERSION = 2;
+export const LIMITS_VERSION = 3;
 const V1_LIMITS = { yellowAbovePct: 2, redAbovePct: 5 } as const;
 
 export interface PhysicsSettings {
@@ -111,9 +113,19 @@ export const PHYSICS_RANGES = {
 
 /** Bike profile and calibration options; anything left empty is simply not used. */
 export interface CalibrationSettings {
+  /** Name of the bike these lengths belong to (shown in Settings). */
+  bikeName: string;
   /** Use the printed ArUco marker when it is seen. */
   useMarker: boolean;
   barWidthCm: number | null;
+  /** Across both arm-rest pads, outer edge to outer edge. */
+  padsWidthCm: number | null;
+  /** How far the extension tips (shifters) stick out in front of the base bar, cm, seen from above. */
+  tipsAheadCm: number | null;
+  /** How far the arm-pad centres sit behind the base bar, cm, seen from above. */
+  padsBehindCm: number | null;
+  /** The camera's lens, learned from the picture: focal length as a share of the frame width. */
+  focalPerWidth: number | null;
   /** Front tyre as printed, e.g. "700x25"; empty = not used. */
   tyreSize: string;
   extensionGapCm: number | null;
@@ -128,7 +140,7 @@ export interface CalibrationSettings {
 }
 
 export interface SavedReference {
-  kind: 'bar' | 'wheel' | 'gap' | 'ruler';
+  kind: 'bar' | 'pads' | 'wheel' | 'gap' | 'ruler';
   a: { u: number; v: number };
   b: { u: number; v: number };
   lengthM: number;
@@ -137,8 +149,13 @@ export interface SavedReference {
 }
 
 export const DEFAULT_CALIBRATION: Readonly<CalibrationSettings> = Object.freeze({
+  bikeName: '',
   useMarker: true,
   barWidthCm: null,
+  padsWidthCm: null,
+  tipsAheadCm: null,
+  padsBehindCm: null,
+  focalPerWidth: null,
   tyreSize: '',
   extensionGapCm: null,
   keepBetweenSessions: false,
@@ -147,8 +164,25 @@ export const DEFAULT_CALIBRATION: Readonly<CalibrationSettings> = Object.freeze(
   saved: [],
 });
 
+/**
+ * The rider's own bike, measured 2026-11-03: filled in once for settings saved before the bike
+ * profile had a name (an empty field the rider clears later stays empty).
+ */
+export const FELT_SHEFER = {
+  bikeName: 'Felt Shefer',
+  barWidthCm: 44,
+  extensionGapCm: 9,
+  padsWidthCm: 31.5,
+  // From above: pad front edge right over the base bar, pads 8 cm deep; shifters 25 cm ahead of the pad edge.
+  tipsAheadCm: 25,
+  padsBehindCm: 4,
+} as const;
+
 export const CALIBRATION_RANGES = {
   barWidthCm: { min: 20, max: 60, step: 0.1 },
+  padsWidthCm: { min: 15, max: 60, step: 0.1 },
+  tipsAheadCm: { min: 0, max: 80, step: 0.5 },
+  padsBehindCm: { min: 0, max: 40, step: 0.5 },
   extensionGapCm: { min: 1, max: 30, step: 0.1 },
   cameraToBarsCm: { min: 80, max: 600, step: 1 },
   bodyBehindBarsCm: { min: 0, max: 100, step: 1 },
@@ -160,6 +194,10 @@ function parseCalibration(value: unknown): CalibrationSettings {
   if (typeof value['useMarker'] === 'boolean') c.useMarker = value['useMarker'];
   if (typeof value['keepBetweenSessions'] === 'boolean') c.keepBetweenSessions = value['keepBetweenSessions'];
   if (typeof value['tyreSize'] === 'string') c.tyreSize = value['tyreSize'].slice(0, 20);
+  if (typeof value['bikeName'] === 'string') c.bikeName = value['bikeName'].slice(0, 40);
+  const focal = value['focalPerWidth'];
+  // A webcam lens is roughly 0.4 (wide) to 2 (narrow) frame widths.
+  if (typeof focal === 'number' && Number.isFinite(focal) && focal >= 0.3 && focal <= 2.5) c.focalPerWidth = focal;
   for (const key of Object.keys(CALIBRATION_RANGES) as (keyof typeof CALIBRATION_RANGES)[]) {
     const v = value[key];
     const { min, max } = CALIBRATION_RANGES[key];
@@ -175,7 +213,7 @@ function parseCalibration(value: unknown): CalibrationSettings {
       .filter(
         (r): r is SavedReference =>
           isRecord(r) &&
-          ['bar', 'wheel', 'gap', 'ruler'].includes(r['kind'] as string) &&
+          ['bar', 'pads', 'wheel', 'gap', 'ruler'].includes(r['kind'] as string) &&
           uv(r['a']) &&
           uv(r['b']) &&
           positive(r['lengthM']) &&
@@ -184,6 +222,17 @@ function parseCalibration(value: unknown): CalibrationSettings {
           positive(r['cameraHeight']),
       )
       .slice(0, 20);
+  }
+  if (!('bikeName' in value)) {
+    c.bikeName = FELT_SHEFER.bikeName;
+    c.barWidthCm ??= FELT_SHEFER.barWidthCm;
+    c.extensionGapCm ??= FELT_SHEFER.extensionGapCm;
+    c.padsWidthCm ??= FELT_SHEFER.padsWidthCm;
+  }
+  // The depths came a little later: added once to the Felt Shefer profile.
+  if (c.bikeName === FELT_SHEFER.bikeName && !('tipsAheadCm' in value)) {
+    c.tipsAheadCm ??= FELT_SHEFER.tipsAheadCm;
+    c.padsBehindCm ??= FELT_SHEFER.padsBehindCm;
   }
   return c;
 }
@@ -234,7 +283,7 @@ export const DEFAULT_TRAINING: Readonly<TrainingSettings> = Object.freeze({
   fillOpacity: 0.6,
   showWhy: true,
   showTargetOutline: true,
-  cueSound: true,
+  cueSound: false,
   cueVoice: false,
   cueAfterSeconds: 5,
   gestureStart: true,
@@ -352,6 +401,8 @@ function parseTraining(value: unknown): TrainingSettings {
     t.yellowAbovePct = DEFAULT_TRAINING.yellowAbovePct;
     t.redAbovePct = DEFAULT_TRAINING.redAbovePct;
   }
+  const savedVersion = value['limitsVersion'];
+  if (typeof savedVersion !== 'number' || savedVersion < 3) t.cueSound = false;
   t.limitsVersion = LIMITS_VERSION;
   // Red must start above yellow.
   if (t.redAbovePct <= t.yellowAbovePct) {

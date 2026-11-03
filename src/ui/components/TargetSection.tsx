@@ -121,7 +121,7 @@ export function TargetSection(props: Props) {
         <button className="btn btn-primary btn-block" onClick={props.onRecord}>
           Record target (15 s) <kbd>T</kbd>
         </button>
-        {props.handsFree && <p className="hint">Hands-free: on the bike, hold both open hands up (10 fingers) for 1 second.</p>}
+        {props.handsFree && <p className="hint">From the bike, hold for 3 s: both open hands = record a target, thumb up = start session, thumb down = stop.</p>}
       </>
     );
   }

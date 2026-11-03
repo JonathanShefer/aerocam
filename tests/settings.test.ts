@@ -132,6 +132,7 @@ describe('settings', () => {
     const s = parseSettings(
       JSON.stringify({
         calibration: {
+          bikeName: 'Test bike',
           barWidthCm: 42,
           tyreSize: '700x25',
           extensionGapCm: 'x',
@@ -146,11 +147,31 @@ describe('settings', () => {
     expect(s.calibration.useMarker).toBe(true);
   });
 
+  it('fills in the Felt Shefer bike once, then respects what the rider saves', () => {
+    const first = parseSettings(JSON.stringify({ calibration: { barWidthCm: null, tyreSize: '700x25' } }));
+    expect(first.calibration.bikeName).toBe('Felt Shefer');
+    expect([first.calibration.barWidthCm, first.calibration.extensionGapCm, first.calibration.padsWidthCm]).toEqual([44, 9, 31.5]);
+    expect([first.calibration.tipsAheadCm, first.calibration.padsBehindCm]).toEqual([25, 4]);
+    // Saved before the depths existed: they are added once.
+    const named = parseSettings(JSON.stringify({ calibration: { bikeName: 'Felt Shefer', barWidthCm: 44 } }));
+    expect([named.calibration.tipsAheadCm, named.calibration.padsBehindCm]).toEqual([25, 4]);
+    expect(first.calibration.tyreSize).toBe('700x25');
+    const later = parseSettings(JSON.stringify({ calibration: { bikeName: 'Felt Shefer', barWidthCm: 42, padsWidthCm: null } }));
+    expect(later.calibration.barWidthCm).toBe(42);
+    expect(later.calibration.padsWidthCm).toBeNull();
+  });
+
   it('upgrades untouched old zone limits (2 / 5) to the upper-body defaults', () => {
     const s = parseSettings(JSON.stringify({ training: { yellowAbovePct: 2, redAbovePct: 5 } }));
     expect(s.training.yellowAbovePct).toBe(4);
     expect(s.training.redAbovePct).toBe(10);
     expect(s.training.limitsVersion).toBe(LIMITS_VERSION);
+  });
+
+  it('switches the out-of-green beep off once for settings saved before version 3', () => {
+    expect(parseSettings(JSON.stringify({ training: { cueSound: true, limitsVersion: 2 } })).training.cueSound).toBe(false);
+    expect(parseSettings(JSON.stringify({ training: { cueSound: true, limitsVersion: 3 } })).training.cueSound).toBe(true);
+    expect(parseSettings(null).training.cueSound).toBe(false);
   });
 
   it('keeps limits the rider chose, old or new', () => {

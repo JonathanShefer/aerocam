@@ -12,9 +12,9 @@ describe('computeFramingGuide', () => {
     expect(g.safeFrame).toEqual({ x: 64, y: 36, width: 1152, height: 648 });
   });
 
-  it('places the shoulder band between 36% and 50% of height', () => {
-    expect(g.shoulderBand.top).toBeCloseTo(259.2, 6);
-    expect(g.shoulderBand.bottom).toBe(360);
+  it('places the shoulder band between 30% and 44% of height', () => {
+    expect(g.shoulderBand.top).toBeCloseTo(216, 6);
+    expect(g.shoulderBand.bottom).toBeCloseTo(316.8, 6);
   });
 
   it('scales with resolution', () => {
