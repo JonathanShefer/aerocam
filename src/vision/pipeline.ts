@@ -1,6 +1,7 @@
 import { AutoTuner, type TuningCandidate, type TuningState } from './autoTune';
-import { BackgroundPlateBuilder, type BackgroundPlate } from './backgroundModel';
+import { adaptPlate, ADAPT_TIME_MS, BackgroundPlateBuilder, type BackgroundPlate } from './backgroundModel';
 import { rgbaToLab } from './colorSpace';
+import { dilate } from './morphology';
 import type { PersonSegmenter } from './personSegmenter';
 import { roiToPixels, type NormalizedRect, type PixelRect } from './roi';
 import { SegmentationBuffers, segmentFrame, type SegmentationOutput, type SegmentationParams } from './segmentFrame';
@@ -9,10 +10,16 @@ import { SegmentationBuffers, segmentFrame, type SegmentationOutput, type Segmen
 export const PROCESSING_WIDTH = 640;
 /** Frames averaged into the clean plate. */
 export const PLATE_FRAMES = 30;
+/** The slow background update runs every this many frames (it follows minutes, not frames). */
+export const ADAPT_EVERY_FRAMES = 4;
+/** Pixels this close to the silhouette (processing px) are never adapted: edges, shadow, hair. */
+export const ADAPT_GUARD_PX = 8;
 
 export interface PipelineParams extends SegmentationParams {
   usePersonMask: boolean;
   personThreshold: number;
+  /** Let the clean plate follow slow light changes (needs the AI person mask to guard the rider). */
+  adaptBackground: boolean;
 }
 
 export type BackgroundState =
@@ -55,6 +62,8 @@ export class VisionPipeline {
   /** Capture requested before the first frame set the processing size. */
   private pendingCapture = false;
   private readonly tuner = new AutoTuner();
+  private framesSinceAdapt = 0;
+  private lastAdaptT: number | null = null;
 
   constructor() {
     this.canvas = document.createElement('canvas');
@@ -163,6 +172,11 @@ export class VisionPipeline {
       roiPx,
       buf,
     );
+    if (segment && this.plate && personOk && params.adaptBackground) {
+      this.adaptBackground(timestampMs, params, out.exposureShift, out.silhouetteMask, roiPx, buf);
+    } else {
+      this.lastAdaptT = null;
+    }
     const t3 = performance.now();
 
     return {
@@ -174,5 +188,19 @@ export class VisionPipeline {
       roi: roiPx,
       timings: { grabMs: t1 - t0, personMs: t2 - t1, backgroundMs: t3 - t2, totalMs: t3 - t0 },
     };
+  }
+
+  private adaptBackground(t: number, params: PipelineParams, shift: number, silhouette: Uint8Array, roi: PixelRect, buf: SegmentationBuffers): void {
+    if (++this.framesSinceAdapt < ADAPT_EVERY_FRAMES && this.lastAdaptT !== null) return;
+    this.framesSinceAdapt = 0;
+    const plate = this.plate;
+    if (!plate) return;
+    const dt = this.lastAdaptT === null ? 0 : Math.max(0, t - this.lastAdaptT);
+    this.lastAdaptT = t;
+    // A long gap (tab hidden) is not a reason to jump: at most one second's worth.
+    const rate = Math.min(dt, 1000) / ADAPT_TIME_MS;
+    if (rate <= 0) return;
+    dilate(silhouette, buf.guard, buf.width, buf.height, ADAPT_GUARD_PX, buf.tmpA);
+    adaptPlate(plate, buf.lab, params, shift, buf.guard, roi, rate);
   }
 }

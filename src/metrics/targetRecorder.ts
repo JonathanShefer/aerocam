@@ -1,11 +1,14 @@
 import { median } from '../calibration/scale';
 import type { Mask } from '../vision/maskOps';
 import { measureShape, middleRow } from '../vision/silhouetteShape';
+import { RollingMedian } from './smoothing';
 
 /** How long the best position is recorded. */
 export const TARGET_RECORD_MS = 15_000;
 /** A pixel belongs to the averaged target silhouette when it was on in at least this share of frames. */
 export const MASK_MAJORITY = 0.5;
+/** Steadiness is measured on the area smoothed like the live zones (default smoothing window). */
+export const STEADINESS_SMOOTHING_MS = 3000;
 
 export interface Point {
   x: number;
@@ -31,6 +34,12 @@ export interface RecordedTarget {
   frames: number;
   /** Upper body (above `splitRow`): median area and outline measures, camera px. */
   upper: UpperBody | null;
+  /**
+   * How steady the position was held, as half the 10–90 % range of the smoothed area over its
+   * median (0.01 = ±1 %), on the upper body when measured, else the whole silhouette. This is the
+   * noise floor of this setup: zone limits close to it make the colour flicker.
+   */
+  steadiness: number | null;
 }
 
 /** The part of the silhouette that holds the position: above the bars. */
@@ -84,6 +93,10 @@ export class TargetRecorder {
   private headHeights: number[] = [];
   private widths: number[] = [];
   private centers: number[] = [];
+  private readonly wholeSmooth = new RollingMedian(STEADINESS_SMOOTHING_MS);
+  private readonly upperSmooth = new RollingMedian(STEADINESS_SMOOTHING_MS);
+  private wholeSettled: number[] = [];
+  private upperSettled: number[] = [];
 
   constructor(private readonly durationMs = TARGET_RECORD_MS) {}
 
@@ -106,6 +119,10 @@ export class TargetRecorder {
     this.headHeights = [];
     this.widths = [];
     this.centers = [];
+    this.wholeSmooth.reset();
+    this.upperSmooth.reset();
+    this.wholeSettled = [];
+    this.upperSettled = [];
   }
 
   cancel(): void {
@@ -155,27 +172,36 @@ export class TargetRecorder {
     }
     const counts = this.counts!;
     for (let i = 0; i < counts.length; i++) if (s.silhouette[i]) counts[i]!++;
-    this.addUpper(s);
-
     const elapsed = s.t - this.startT;
+    const settled = elapsed >= STEADINESS_SMOOTHING_MS;
+    const whole = this.wholeSmooth.add(s.t, s.areaPx);
+    if (settled) this.wholeSettled.push(whole);
+    const upperPx = this.addUpper(s);
+    if (upperPx !== null) {
+      const upper = this.upperSmooth.add(s.t, upperPx);
+      if (settled) this.upperSettled.push(upper);
+    }
+
     this.lastProgress = Math.min(1, elapsed / this.durationMs);
     if (elapsed >= this.durationMs) this.finish();
   }
 
-  private addUpper(s: FrameSample): void {
+  /** Adds the upper-body measures of this frame; returns its upper area (camera px) or null. */
+  private addUpper(s: FrameSample): number | null {
     this.split ??= s.splitRow ?? middleRow(s.silhouette, s.maskWidth, s.maskHeight);
     const split = s.splitRow ?? this.split;
-    if (split === null) return;
+    if (split === null) return null;
     const sx = s.cameraWidth / s.maskWidth;
     const sy = s.cameraHeight / s.maskHeight;
     const shape = measureShape(s.silhouette, s.maskWidth, s.maskHeight, split);
-    if (shape.headTopRow === null || shape.upperWidthPx === null) return;
+    if (shape.headTopRow === null || shape.upperWidthPx === null) return null;
     const px = shape.upperPx * sx * sy;
     this.upperAreas.push(px);
     if (s.metersPerPixel !== null) this.upperAreasM2.push(px * s.metersPerPixel * s.metersPerPixel);
     this.headHeights.push((split - shape.headTopRow) * sy);
     this.widths.push(shape.upperWidthPx * sx);
     if (shape.centerX !== null) this.centers.push(shape.centerX * sx);
+    return px;
   }
 
   private fail(reason: string): void {
@@ -199,6 +225,8 @@ export class TargetRecorder {
     // m² only when calibrated for most of the recording.
     const calibrated = this.scales.length >= frames / 2;
     const centered = this.centersX.length >= frames / 2;
+    const split = this.split;
+    const hasUpper = split !== null && this.upperAreas.length >= frames / 2;
     this.result = {
       areaPx,
       areaM2: calibrated ? median(this.areasM2) : null,
@@ -211,9 +239,9 @@ export class TargetRecorder {
       markerCenter: centered ? { x: median(this.centersX), y: median(this.centersY) } : null,
       frames,
       upper:
-        this.split !== null && this.upperAreas.length >= frames / 2
+        hasUpper
           ? {
-              splitRow: this.split,
+              splitRow: split,
               areaPx: median(this.upperAreas),
               areaM2: this.upperAreasM2.length >= frames / 2 ? median(this.upperAreasM2) : null,
               headHeightPx: median(this.headHeights),
@@ -221,6 +249,16 @@ export class TargetRecorder {
               centerXPx: this.centers.length ? median(this.centers) : null,
             }
           : null,
+      steadiness: steadiness(hasUpper ? this.upperSettled : this.wholeSettled),
     };
   }
+}
+
+/** Half the 10–90 % range over the median (0.01 = ±1 %); null with too few samples. */
+export function steadiness(values: readonly number[]): number | null {
+  if (values.length < 5) return null;
+  const sorted = [...values].sort((a, b) => a - b);
+  const at = (p: number) => sorted[Math.min(sorted.length - 1, Math.max(0, Math.round(p * (sorted.length - 1))))]!;
+  const mid = at(0.5);
+  return mid > 0 ? (at(0.9) - at(0.1)) / 2 / mid : null;
 }

@@ -1,4 +1,5 @@
 import { useState, type ReactNode } from 'react';
+import { Icon } from './Icon';
 import { SCALE_DRIFT_WARNING } from '../../calibration/scale';
 import { AGREEMENT_LIMIT, REFERENCE_HELP, REFERENCE_LABELS, type ReferenceKind } from '../../calibration/combine';
 import { areaM2 } from '../../metrics/area';
@@ -59,20 +60,31 @@ export function MainPanel(props: Props) {
 
   const tuned = backgroundReady && tuning?.phase === 'tuned';
   const scale = vision?.metersPerPixel ?? null;
+  const [showSetup, setShowSetup] = useState(false);
+  // Problems that must stay in sight even once set up.
+  const marker = vision?.marker ?? null;
+  const cal = vision?.calibration ?? null;
+  const calWarning =
+    (marker !== null && marker.status !== 'searching' && Math.abs(marker.drift) > SCALE_DRIFT_WARNING) ||
+    (cal !== null && cal.sources.length > 1 && cal.maxDeviation > AGREEMENT_LIMIT);
+  // Set up = the scene is captured and the mask tuned: from then on the panel is about riding.
+  const setupDone = backgroundReady && (tuned || !autoTune) && !busy && props.ruler === null && !roiEditing;
+  const setupOpen = !setupDone || showSetup || calWarning;
+  // Once set up, setup stays below the targets even while re-tuning or drawing the area: no jumping panel mid-ride.
+  const [wasReady, setWasReady] = useState(false);
+  if (setupDone && !wasReady) setWasReady(true);
+  const setupFirst = !setupDone && !wasReady;
 
-  return (
-    <aside className="sidebar panel main-panel">
-      <section className="mp-section">
-        <AreaMetric vision={vision} metersPerPixel={scale} />
-        {vision && vision.history.length > 1 && <AreaChart points={vision.history} metersPerPixel={scale} />}
-      </section>
-
-      {props.target}
-
-      {props.session}
-
-      <section className="mp-section">
+  const setup = setupOpen ? (
+    <section className="mp-section">
+      <div className="mp-head">
         <h3 className="panel-title">Setup</h3>
+        {setupDone && !calWarning && (
+          <button className="btn-link" onClick={() => setShowSetup(false)}>
+            Done
+          </button>
+        )}
+      </div>
         <ol className="steps">
           <Step n={1} done={backgroundReady} title="Clear the scene">
             <p className="hint">Bike off the trainer, step out of view. Recapture if the light changes.</p>
@@ -113,6 +125,39 @@ export function MainPanel(props: Props) {
           </Step>
         </ol>
       </section>
+  ) : (
+    <section className="mp-section">
+      <button className="setup-summary" onClick={() => setShowSetup(true)} aria-expanded={false}>
+        <span className="setup-summary-check" aria-hidden>
+          <Icon name="check" size={14} />
+        </span>
+        <span className="setup-summary-text">
+          <span className="step-title">Ready to ride</span>
+          <span className="hint">
+            {autoTune ? 'Tuned' : 'Manual detection'} · {scale !== null ? `1 px = ${(scale * 1000).toFixed(2)} mm` : 'not calibrated (pixels)'}
+            {hasRoi ? ' · area set' : ''}
+          </span>
+        </span>
+        <span className="btn-link">Setup</span>
+      </button>
+    </section>
+  );
+
+  return (
+    <aside className="sidebar panel main-panel">
+      <section className="mp-section">
+        <AreaMetric vision={vision} metersPerPixel={scale} />
+        {vision && vision.history.length > 1 && <AreaChart points={vision.history} metersPerPixel={scale} />}
+      </section>
+
+      {/* Until the scene is set up, setup is the only thing to do: it comes first. */}
+      {setupFirst && setup}
+
+      {props.target}
+
+      {props.session}
+
+      {!setupFirst && setup}
     </aside>
   );
 }
@@ -209,8 +254,8 @@ function CalibrationStatus(props: Props) {
   return (
     <>
       {cal ? (
-        <p className="hint tone-good">
-          ✓ {mm(cal.metersPerPixel)} · from {cal.sources.length} source{cal.sources.length > 1 ? 's' : ''}
+        <p className="hint tone-good with-icon">
+          <Icon name="check" /> {mm(cal.metersPerPixel)} · from {cal.sources.length} source{cal.sources.length > 1 ? 's' : ''}
         </p>
       ) : (
         <p className="hint">Looking for the marker… or click a bike part / ruler below.</p>
@@ -228,7 +273,7 @@ function CalibrationStatus(props: Props) {
                 </span>
                 {refIndex !== null && (
                   <button className="btn btn-icon" onClick={() => props.onRemoveReference(refIndex)} aria-label={`Remove ${s.label}`}>
-                    ✕
+                    <Icon name="close" />
                   </button>
                 )}
               </li>
@@ -237,14 +282,14 @@ function CalibrationStatus(props: Props) {
         </ul>
       )}
       {agree && cal.maxDeviation > AGREEMENT_LIMIT && (
-        <p className="hint tone-bad">
-          ⚠ Sources disagree by {(cal.maxDeviation * 100).toFixed(1)}% — check the lengths in Settings, the marker is flat, and the
+        <p className="hint tone-bad with-icon">
+          <Icon name="warning" /> Sources disagree by {(cal.maxDeviation * 100).toFixed(1)}% — check the lengths in Settings, the marker is flat, and the
           camera did not move.
         </p>
       )}
       {drifted && (
-        <p className="hint tone-bad">
-          ⚠ Marker scale changed {(marker.drift * 100).toFixed(1)}% — camera moved? Recapture the background and recalibrate.
+        <p className="hint tone-bad with-icon">
+          <Icon name="warning" /> Marker scale changed {(marker.drift * 100).toFixed(1)}% — camera moved? Recapture the background and recalibrate.
         </p>
       )}
       <div className="cal-buttons">
@@ -257,7 +302,7 @@ function CalibrationStatus(props: Props) {
             onClick={() => props.onStartReference(kind)}
           >
             {kind === 'ruler' ? 'Use a ruler' : `Click ${REFERENCE_LABELS[kind].toLowerCase()}`}
-            {references.some((r) => r.kind === kind) ? ' ✓' : ''}
+            {references.some((r) => r.kind === kind) && <Icon name="check" />}
           </button>
         ))}
         <button className="btn" onClick={props.onRecalibrate}>
@@ -280,7 +325,7 @@ function Step({ n, done, title, children }: StepProps) {
   return (
     <li className={`step${done ? ' done' : ''}`}>
       <span className="step-num" aria-hidden>
-        {done ? '✓' : n}
+        {done ? <Icon name="check" size={14} /> : n}
       </span>
       <div className="step-body">
         <span className="step-title">{title}</span>
@@ -299,7 +344,7 @@ interface TuningStatusProps {
 
 function TuningStatus({ backgroundReady, tuning, autoTune, personMaskAvailable }: TuningStatusProps) {
   if (!backgroundReady || !tuning) return <p className="hint">Capture the background first.</p>;
-  if (!autoTune) return <p className="hint">Manual detection settings (⚙ Settings → Detection).</p>;
+  if (!autoTune) return <p className="hint">Manual detection settings (Settings → Detection).</p>;
   const pct = `${Math.round(tuning.progress * 100)}%`;
   switch (tuning.phase) {
     case 'idle':
@@ -311,8 +356,8 @@ function TuningStatus({ backgroundReady, tuning, autoTune, personMaskAvailable }
       return <p className="hint tone-warn">Tuning — hold your position… {pct}</p>;
     case 'tuned':
       return (
-        <p className="hint tone-good">
-          ✓ Tuned{personMaskAvailable ? '' : ' (empty scene only — AI person model not available)'}
+        <p className="hint tone-good with-icon">
+          <Icon name="check" /> Tuned{personMaskAvailable ? '' : ' (empty scene only — AI person model not available)'}
         </p>
       );
   }

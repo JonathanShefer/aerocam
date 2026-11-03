@@ -1,32 +1,24 @@
+import { sourceTable, type Alignment } from './alignment';
 import type { Mask } from './maskOps';
 
 /**
- * Live silhouette pixels that lie outside the target silhouette shifted by (dx, dy) — the
+ * Live silhouette pixels that lie outside the target silhouette mapped by `align` — the
  * "why" layer (head up, elbow out). Writes `out` and returns the pixel count.
  */
-export function excessOverTarget(
-  live: Mask,
-  target: Mask,
-  width: number,
-  height: number,
-  dx: number,
-  dy: number,
-  out: Mask,
-): number {
-  const sx = Math.round(dx);
-  const sy = Math.round(dy);
+export function excessOverTarget(live: Mask, target: Mask, width: number, height: number, align: Alignment, out: Mask): number {
+  const cols = sourceTable(align.scale, align.dx, width);
+  const rows = sourceTable(align.scale, align.dy, height);
   let count = 0;
   for (let y = 0; y < height; y++) {
-    const ty = y - sy;
-    const rowInside = ty >= 0 && ty < height;
+    const ty = rows[y]!;
     for (let x = 0; x < width; x++) {
       const i = y * width + x;
       if (!live[i]) {
         out[i] = 0;
         continue;
       }
-      const tx = x - sx;
-      const inTarget = rowInside && tx >= 0 && tx < width && target[ty * width + tx] === 1;
+      const tx = cols[x]!;
+      const inTarget = ty >= 0 && tx >= 0 && target[ty * width + tx] === 1;
       out[i] = inTarget ? 0 : 1;
       if (!inTarget) count++;
     }
@@ -53,18 +45,21 @@ export function maskOutline(mask: Mask, width: number, height: number, out: Mask
   return count;
 }
 
-/** Same outline shifted by (dx, dy), e.g. to follow the marker. */
-export function shiftMask(src: Mask, width: number, height: number, dx: number, dy: number, out: Mask): void {
-  const sx = Math.round(dx);
-  const sy = Math.round(dy);
-  out.fill(0);
+/** The mask as seen in the live frame (moved and scaled by `align`), e.g. to follow the marker. */
+export function warpMask(src: Mask, width: number, height: number, align: Alignment, out: Mask): void {
+  const cols = sourceTable(align.scale, align.dx, width);
+  const rows = sourceTable(align.scale, align.dy, height);
   for (let y = 0; y < height; y++) {
-    const ty = y + sy;
-    if (ty < 0 || ty >= height) continue;
+    const sy = rows[y]!;
+    const row = y * width;
+    if (sy < 0) {
+      out.fill(0, row, row + width);
+      continue;
+    }
+    const srcRow = sy * width;
     for (let x = 0; x < width; x++) {
-      if (!src[y * width + x]) continue;
-      const tx = x + sx;
-      if (tx >= 0 && tx < width) out[ty * width + tx] = 1;
+      const sx = cols[x]!;
+      out[row + x] = sx >= 0 && src[srcRow + sx] ? 1 : 0;
     }
   }
 }

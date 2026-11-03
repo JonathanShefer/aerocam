@@ -1,6 +1,7 @@
 import { estimateExposureShift, type BackgroundPlate } from './backgroundModel';
 import type { LabImage } from './colorSpace';
 import { countForeground, type Mask } from './maskOps';
+import { dilate } from './morphology';
 import type { PixelRect } from './roi';
 import { cleanBackgroundMask, type SegmentationBuffers, type SegmentationParams } from './segmentFrame';
 
@@ -10,13 +11,22 @@ import { cleanBackgroundMask, type SegmentationBuffers, type SegmentationParams 
  * 1. Empty scene (right after the clean plate): measure how far empty-scene pixels
  *    drift from the plate (sensor noise, flicker). The minimum color distance is set
  *    just above that, so the empty background never lights up.
- * 2. Rider present: the AI person mask is a reference. Each candidate lightness
- *    weight is scored by how much of the rider it catches minus how much it flags
- *    far away from the rider (wall, floor). The best one wins.
+ * 2. Rider present: the AI person mask is a reference. Each candidate (lightness
+ *    weight × floor) is scored by how much of the rider it catches minus how much it
+ *    flags far away from the rider (wall, floor) and as a halo around the head and
+ *    shoulders (shadow on the wall, flicker), where no bike part can be. Best wins.
  */
 
 /** Lightness weights tried (lower ignores shadows more). */
 export const CANDIDATE_LIGHTNESS_WEIGHTS: readonly number[] = [0.25, 0.4, 0.6, 0.8];
+/** Each weight is also tried with its floor raised this much (a noisier room than the empty check showed). */
+export const CANDIDATE_FLOOR_FACTORS: readonly number[] = [1, 1.35];
+/** Penalty per unit of halo area (relative to rider area): background lit up next to the head and shoulders. */
+export const HALO_PENALTY = 1;
+/** The halo is looked for in the top share of the person's box (head and shoulders; the bike sits lower). */
+export const HALO_TOP_SHARE = 0.35;
+/** Mask pixels this close to the AI person mask (share of the frame width) are edges, not halo. */
+export const HALO_MARGIN_SHARE = 0.02;
 /** Share of empty-scene pixels that must stay below the floor. */
 export const EMPTY_SCENE_PERCENTILE = 0.999;
 /** Safety margin above the measured empty-scene distance. */
@@ -107,9 +117,12 @@ export class EmptySceneCalibrator {
     );
   }
 
-  candidates(): TuningCandidate[] {
+  /** Every weight with its measured floor, then the same weights with raised floors. */
+  candidates(factors: readonly number[] = [1]): TuningCandidate[] {
     const floors = this.floors();
-    return this.weights.map((lightnessWeight, k) => ({ lightnessWeight, minColorDistance: floors[k]! }));
+    return factors.flatMap((f) =>
+      this.weights.map((lightnessWeight, k) => ({ lightnessWeight, minColorDistance: Math.min(MAX_FLOOR, floors[k]! * f) })),
+    );
   }
 }
 
@@ -151,31 +164,67 @@ export interface MaskScore {
   recall: number;
   /** Foreground outside the rider zone, relative to the person's area. */
   falsePositive: number;
+  /** Foreground inside the zone but beside the head and shoulders, relative to the person's area. */
+  halo?: number;
 }
 
-export function scoreBackgroundMask(background: Mask, person: Mask, zone: PixelRect, width: number, height: number): MaskScore {
+/** Where a halo is looked for: rows above `maxRow` and not `near` the person. */
+export interface HaloArea {
+  near: Mask;
+  maxRow: number;
+}
+
+export function scoreBackgroundMask(
+  background: Mask,
+  person: Mask,
+  zone: PixelRect,
+  width: number,
+  height: number,
+  halo: HaloArea | null = null,
+): MaskScore {
   let personPx = 0;
   let caught = 0;
   let outside = 0;
+  let haloPx = 0;
   for (let y = 0; y < height; y++) {
     const inRows = y >= zone.y0 && y < zone.y1;
+    const haloRow = halo !== null && y < halo.maxRow;
     const row = y * width;
     for (let x = 0; x < width; x++) {
       const i = row + x;
       if (person[i]) {
         personPx++;
         if (background[i]) caught++;
-      } else if (background[i] && (!inRows || x < zone.x0 || x >= zone.x1)) {
-        outside++;
+      } else if (background[i]) {
+        if (!inRows || x < zone.x0 || x >= zone.x1) outside++;
+        else if (haloRow && !halo.near[i]) haloPx++;
       }
     }
   }
-  if (personPx === 0) return { recall: 0, falsePositive: 0 };
-  return { recall: caught / personPx, falsePositive: outside / personPx };
+  if (personPx === 0) return { recall: 0, falsePositive: 0, halo: 0 };
+  return { recall: caught / personPx, falsePositive: outside / personPx, halo: haloPx / personPx };
 }
 
 export function candidateScore(score: MaskScore): number {
-  return score.recall - FALSE_POSITIVE_PENALTY * score.falsePositive;
+  return score.recall - FALSE_POSITIVE_PENALTY * score.falsePositive - HALO_PENALTY * (score.halo ?? 0);
+}
+
+/** Head-and-shoulders band of the person's box, and the person mask grown by the edge margin. */
+export function haloArea(person: Mask, width: number, height: number, near: Mask, tmp: Mask): HaloArea | null {
+  let top = -1;
+  let bottom = -1;
+  for (let y = 0; y < height; y++) {
+    const row = y * width;
+    for (let x = 0; x < width; x++) {
+      if (!person[row + x]) continue;
+      if (top < 0) top = y;
+      bottom = y;
+      break;
+    }
+  }
+  if (top < 0) return null;
+  dilate(person, near, width, height, Math.max(1, Math.round(HALO_MARGIN_SHARE * width)), tmp);
+  return { near, maxRow: top + HALO_TOP_SHARE * (bottom - top + 1) };
 }
 
 /** Highest score wins; ties go to the earlier (lower-weight, more shadow-proof) candidate. */
@@ -216,6 +265,7 @@ export const INITIAL_LIGHTNESS_WEIGHT = 0.4;
 interface ScoreSum {
   recall: number;
   falsePositive: number;
+  halo: number;
   frames: number;
 }
 
@@ -238,6 +288,7 @@ export class AutoTuner {
     readonly emptyFrames = EMPTY_CHECK_FRAMES,
     readonly riderFramesNeeded = RIDER_PRESENT_FRAMES,
     readonly rounds = TUNING_ROUNDS,
+    readonly floorFactors: readonly number[] = CANDIDATE_FLOOR_FACTORS,
   ) {}
 
   state(): TuningState {
@@ -294,7 +345,7 @@ export class AutoTuner {
     if (this.phase !== 'checking-empty' || !this.calibrator) return;
     this.calibrator.addFrame(lab, plate, roi);
     if (this.calibrator.frameCount < this.emptyFrames) return;
-    this.candidates = this.calibrator.candidates();
+    this.candidates = this.calibrator.candidates(this.floorFactors);
     this.calibrator = null;
     const initial = this.candidates.find((c) => c.lightnessWeight === INITIAL_LIGHTNESS_WEIGHT) ?? this.candidates[0] ?? null;
     this.setResult(initial);
@@ -325,7 +376,7 @@ export class AutoTuner {
       if (this.riderFrames >= this.riderFramesNeeded) {
         this.phase = 'tuning';
         this.scored = 0;
-        this.sums = this.candidates.map(() => ({ recall: 0, falsePositive: 0, frames: 0 }));
+        this.sums = this.candidates.map(() => ({ recall: 0, falsePositive: 0, halo: 0, frames: 0 }));
       }
       return;
     }
@@ -335,17 +386,19 @@ export class AutoTuner {
     const k = this.scored % this.candidates.length;
     const candidate = this.candidates[k]!;
     cleanBackgroundMask(lab, plate, { ...params, ...candidate }, roi, buf);
-    const score = scoreBackgroundMask(buf.background, person, zone, width, height);
+    const halo = haloArea(person, width, height, buf.guard, buf.tmpA);
+    const score = scoreBackgroundMask(buf.background, person, zone, width, height, halo);
     const sum = this.sums[k]!;
     sum.recall += score.recall;
     sum.falsePositive += score.falsePositive;
+    sum.halo += score.halo ?? 0;
     sum.frames++;
     this.scored++;
     if (this.scored < this.rounds * this.candidates.length) return;
 
     const results = this.candidates.map((candidate, i) => {
       const s = this.sums[i]!;
-      return { candidate, score: { recall: s.recall / s.frames, falsePositive: s.falsePositive / s.frames } };
+      return { candidate, score: { recall: s.recall / s.frames, falsePositive: s.falsePositive / s.frames, halo: s.halo / s.frames } };
     });
     this.setResult(pickBestCandidate(results));
     this.phase = 'tuned';

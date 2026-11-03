@@ -122,6 +122,55 @@ export function estimateExposureShift(lab: LabImage, plate: BackgroundPlate, roi
   return 0;
 }
 
+/** Only background pixels this close to the plate (share of their own threshold) follow slow light changes. */
+export const ADAPT_SHARE = 0.6;
+/** Time constant of the slow plate update: light that changes over a minute or more is followed. */
+export const ADAPT_TIME_MS = 30_000;
+
+/**
+ * Slow, selective plate update for long sessions (daylight moving across the room): pixels outside
+ * `guard` (the dilated silhouette) that are clearly background move `rate` of the way to this frame.
+ * Pixels near or above their threshold are never touched, so the rider and bike cannot fade into
+ * the plate. The global exposure shift stays out of the plate (it is compensated per frame).
+ * Returns how many pixels were updated.
+ */
+export function adaptPlate(
+  plate: BackgroundPlate,
+  lab: LabImage,
+  params: BackgroundDiffParams,
+  shift: number,
+  guard: Mask,
+  roi: PixelRect,
+  rate: number,
+): number {
+  if (!(rate > 0)) return 0;
+  const r = Math.min(1, rate);
+  const wL = params.lightnessWeight;
+  const wL2 = wL * wL;
+  const k2 = params.sensitivity * params.sensitivity;
+  const min2 = params.minColorDistance * params.minColorDistance;
+  const share2 = ADAPT_SHARE * ADAPT_SHARE;
+  const w = plate.width;
+  let updated = 0;
+  for (let y = roi.y0; y < roi.y1; y++) {
+    for (let x = roi.x0; x < roi.x1; x++) {
+      const i = y * w + x;
+      if (guard[i]) continue;
+      const L = lab.L[i]! - shift;
+      const dL = (L - plate.L[i]!) * wL;
+      const da = lab.a[i]! - plate.a[i]!;
+      const db = lab.b[i]! - plate.b[i]!;
+      const noise2 = k2 * (wL2 * plate.varL[i]! + plate.varAB[i]!);
+      if (dL * dL + da * da + db * db >= share2 * (noise2 > min2 ? noise2 : min2)) continue;
+      plate.L[i]! += r * (L - plate.L[i]!);
+      plate.a[i]! += r * da;
+      plate.b[i]! += r * db;
+      updated++;
+    }
+  }
+  return updated;
+}
+
 /**
  * Pixels that differ from the plate by more than max(minColorDistance, sensitivity × noise).
  * Only pixels inside `roi` can be foreground. Returns the exposure shift that was removed.

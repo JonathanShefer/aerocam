@@ -16,6 +16,36 @@ export function classifyDelta(delta: number, t: ZoneThresholds): Zone {
   return 'green';
 }
 
+const ZONE_RANK: Record<Zone, number> = { green: 0, yellow: 1, red: 2 };
+
+/**
+ * Getting back to a better zone needs the delta this share of the yellow limit below the line
+ * (4 % limit → back to green under 3.4 %), so a reading sitting on a limit does not flicker the
+ * colour, break the green streak or fire cues.
+ */
+export const HYSTERESIS_SHARE = 0.15;
+
+/** classifyDelta with hysteresis: worse zones are entered at once, better ones only clearly. */
+export class ZoneClassifier {
+  private zone: Zone | null = null;
+
+  reset(): void {
+    this.zone = null;
+  }
+
+  classify(delta: number, t: ZoneThresholds): Zone {
+    const raw = classifyDelta(delta, t);
+    const prev = this.zone;
+    if (prev === null || ZONE_RANK[raw] >= ZONE_RANK[prev]) {
+      this.zone = raw;
+      return raw;
+    }
+    const held = classifyDelta(delta + HYSTERESIS_SHARE * t.yellowAbove, t);
+    this.zone = ZONE_RANK[held] < ZONE_RANK[prev] ? held : prev;
+    return this.zone;
+  }
+}
+
 /** What the live area is compared with: the saved target's area. */
 export interface TargetArea {
   /** Median silhouette at camera resolution. */

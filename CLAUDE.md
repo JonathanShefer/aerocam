@@ -282,6 +282,7 @@ moving a slider shows "Manual", Back to auto returns to auto.
 - [~] Phase 5 — Sessions and history (logic + UI done 2026-11-02, bike check pending)
 - [ ] Phase 6 — Pose cues
 - [~] Phase 7 — CdA / watts model (done except importing an outdoor ride for CdA_ref)
+- [x] Review pass 2026-11-03 (see §7j, branch review/skills-pass, not bike-checked)
 - [~] Phase 8 — Sensors (byte parsers + tests done; pairing, UI, logging need the devices)
 - [ ] Phase 9 — Validation
 
@@ -443,3 +444,41 @@ The user wants riding split by where the hands are, so climbing or the base bar 
   live "Match now" readout for tuning on the bike. Demo rider poses Base bar and Climb (standing, rocking).
 - Pose (phase 6) can later sharpen this (wrists wide = base bar) without changing the UI.
 - Layout fix: at ≤ 900 px the video area had no height and vanished; now 16:9 in the column layout.
+
+## 7j. Review pass with the new skills (2026-11-03, branch `review/skills-pass`, user away — not bike-checked)
+
+User asked for a full pass (security, code, design, logic, storage) with the newly installed skills, free hand.
+- **Matching logic:** zones have hysteresis (`ZoneClassifier`, back to a better zone only 15 % of the yellow limit
+  below the line; reset on pause/break). The clocks pause on the *raw* frame (the 3 s median lagged ~1.5 s when
+  the rider left). Targets from another session are mapped by a **similarity transform** (`vision/alignment.ts`:
+  marker centre + scale ratio of the two sessions) for why/outline/kind IoU/head/side/width — before, a camera
+  standing closer read as "head up". Targets store **steadiness** (half the 10–90 % range of the smoothed area
+  while recording); above half the yellow limit the save form warns and offers "Record again". "More compact
+  than your target for 30 s" hint (`newBest`, ignored for drops > 15 % = mask losing a part).
+- **Coaching cue** (`metrics/coachCue.ts`): out of green, the HUD names the movement that matters most
+  relative to its limit — head up (1 cm), wider / sideways (1.5 cm); ≥ 6 cm head = "Sitting up".
+- **Segmentation:** slow selective background update (`adaptPlate`, 30 s time constant, every 4th frame,
+  only pixels well inside the background class and outside the dilated silhouette, needs the AI mask; setting
+  "Follow slow light changes") so daylight drift is not read as fatigue drift. Auto-tune tries each weight with
+  its floor ×1 and ×1.35 and penalises a **halo** beside head and shoulders (top 35 % of the person box).
+- **Known limit found in the demo:** a target from another session read +8 % because auto-tune picked other
+  detection settings that day. Targets now store their detection settings; the HUD warns when today's differ
+  ("record it again for a fair match"). Real fix candidates for later: lock detection to the target's settings.
+- **Security:** strict CSP (`vite.config.ts`, dev + build, not the hosted demo): connect-src 'self' — the browser
+  blocks any upload. It caught **MediaPipe calling `odml.pa.googleapis.com/v1/log`** (Google telemetry) — now
+  blocked; models still load. Marker print page has no inline script. Saved calibration references validated.
+- **Storage:** `navigator.storage.persist()` at start (shown in Settings → Your data); IndexedDB handles
+  abort/blocked/versionchange; failures show a toast instead of console only; running sessions autosave every
+  30 s through one write queue (`inProgress`, "not stopped" in history); **backup / restore** of everything
+  (`storage/backup.ts`, masks bit-packed + base64, every record re-validated, restore merges); session rows
+  validated; CSV has position + on_break columns.
+- **Design:** SVG icon set (`ui/components/Icon.tsx`) replaces unicode glyphs; setup comes first until done, then
+  folds into one "Ready to ride" line under the session; green streak moved into the In position card; error
+  boundary; themed selection/scrollbars/accent, tabular numbers, reduced-motion / reduced-transparency /
+  more-contrast queries; history plots in position + green.
+- Checked: 245 tests, typecheck, build + demo build, headless e2e (+3.4 / +7.7 % vs truth 3.5 / 7.9 %), production
+  build under CSP (models load), demo rider in the browser (0.0 % green, head up → "Head up 2.9 cm" red cue).
+- Skipped: impeccable's launcher (downloads a binary) — its reference docs were read instead.
+
+**Still to check on the bike:** everything above with a real camera — cue thresholds, hysteresis feel, steadiness
+warning level, background adaptation over a long ride, Settings → Your data → Back up everything.

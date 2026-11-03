@@ -45,6 +45,6 @@ export function markerPrintPage(sideCm: number): string {
   <li>Keep it flat (glue it on cardboard) and tape it to the front of the bike, facing the camera, close to the rider's plane.</li>
 </ol>
 <div class="marker">${markerSvg(sideMm)}</div>
-<button class="noprint" onclick="print()">Print</button>
+<button class="noprint" id="print">Print</button>
 </body></html>`;
 }

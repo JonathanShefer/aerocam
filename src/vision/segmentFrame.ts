@@ -20,6 +20,8 @@ export class SegmentationBuffers {
   readonly silhouette: Mask;
   readonly tmpA: Mask;
   readonly tmpB: Mask;
+  /** Dilated silhouette: pixels the slow background update must not touch. */
+  readonly guard: Mask;
   readonly visited: Uint8Array;
   readonly queue: Int32Array;
 
@@ -34,6 +36,7 @@ export class SegmentationBuffers {
     this.silhouette = new Uint8Array(n);
     this.tmpA = new Uint8Array(n);
     this.tmpB = new Uint8Array(n);
+    this.guard = new Uint8Array(n);
     this.visited = new Uint8Array(n);
     this.queue = new Int32Array(n);
   }

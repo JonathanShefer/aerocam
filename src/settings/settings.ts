@@ -34,6 +34,8 @@ export interface SegmentationSettings {
   usePersonMask: boolean;
   /** Person-mask confidence above which a pixel is "person". */
   personThreshold: number;
+  /** Let the clean plate follow slow light changes during a long ride. */
+  adaptBackground: boolean;
 }
 
 export interface TrainingSettings {
@@ -165,17 +167,23 @@ function parseCalibration(value: unknown): CalibrationSettings {
   }
   const saved = value['saved'];
   if (Array.isArray(saved)) {
-    const uv = (p: unknown) => isRecord(p) && typeof p['u'] === 'number' && typeof p['v'] === 'number';
-    c.saved = saved.filter(
-      (r): r is SavedReference =>
-        isRecord(r) &&
-        ['bar', 'wheel', 'gap', 'ruler'].includes(r['kind'] as string) &&
-        uv(r['a']) &&
-        uv(r['b']) &&
-        typeof r['lengthM'] === 'number' &&
-        typeof r['cameraWidth'] === 'number' &&
-        typeof r['cameraHeight'] === 'number',
-    );
+    // A NaN or zero length here would poison the combined scale and every m² after it.
+    const unit = (n: unknown) => typeof n === 'number' && Number.isFinite(n) && n >= 0 && n <= 1;
+    const uv = (p: unknown) => isRecord(p) && unit(p['u']) && unit(p['v']);
+    const positive = (n: unknown) => typeof n === 'number' && Number.isFinite(n) && n > 0;
+    c.saved = saved
+      .filter(
+        (r): r is SavedReference =>
+          isRecord(r) &&
+          ['bar', 'wheel', 'gap', 'ruler'].includes(r['kind'] as string) &&
+          uv(r['a']) &&
+          uv(r['b']) &&
+          positive(r['lengthM']) &&
+          (r['lengthM'] as number) < 5 &&
+          positive(r['cameraWidth']) &&
+          positive(r['cameraHeight']),
+      )
+      .slice(0, 20);
   }
   return c;
 }
@@ -217,6 +225,7 @@ export const DEFAULT_SEGMENTATION: Readonly<SegmentationSettings> = Object.freez
   maxHoleFraction: 0.002,
   usePersonMask: true,
   personThreshold: 0.5,
+  adaptBackground: true,
 });
 
 export const DEFAULT_TRAINING: Readonly<TrainingSettings> = Object.freeze({
@@ -318,6 +327,7 @@ function parseSegmentation(value: unknown): SegmentationSettings {
     maxHoleFraction: readNumber(value, 'maxHoleFraction', d.maxHoleFraction),
     usePersonMask: typeof value['usePersonMask'] === 'boolean' ? value['usePersonMask'] : d.usePersonMask,
     personThreshold: readNumber(value, 'personThreshold', d.personThreshold),
+    adaptBackground: typeof value['adaptBackground'] === 'boolean' ? value['adaptBackground'] : d.adaptBackground,
   };
 }
 
@@ -444,5 +454,5 @@ export function withTuning(
 
 /** Back to automatic: auto-tune on, manual sliders at defaults, AI person choices kept. */
 export function backToAuto(seg: SegmentationSettings): SegmentationSettings {
-  return { ...DEFAULT_SEGMENTATION, usePersonMask: seg.usePersonMask, personThreshold: seg.personThreshold };
+  return { ...DEFAULT_SEGMENTATION, usePersonMask: seg.usePersonMask, personThreshold: seg.personThreshold, adaptBackground: seg.adaptBackground };
 }

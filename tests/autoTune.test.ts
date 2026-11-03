@@ -1,9 +1,13 @@
 import { describe, expect, it } from 'vitest';
 import {
   AutoTuner,
+  CANDIDATE_FLOOR_FACTORS,
+  candidateScore,
   DistanceHistogram,
   EmptySceneCalibrator,
   FLOOR_MARGIN,
+  HALO_PENALTY,
+  haloArea,
   MAX_FLOOR,
   MIN_FLOOR,
   pickBestCandidate,
@@ -89,6 +93,15 @@ describe('EmptySceneCalibrator', () => {
     expect(loud.floors()).toEqual([MAX_FLOOR]);
   });
 
+  it('adds raised-floor candidates after the measured ones', () => {
+    const cal = new EmptySceneCalibrator([0.4]);
+    cal.addFrame(uniformLab(50), flatPlate(), fullFrame(W, H));
+    expect(cal.candidates([1, 2])).toEqual([
+      { lightnessWeight: 0.4, minColorDistance: MIN_FLOOR },
+      { lightnessWeight: 0.4, minColorDistance: 2 * MIN_FLOOR },
+    ]);
+  });
+
   it('pairs each weight with its floor', () => {
     const cal = new EmptySceneCalibrator([0.25, 0.6]);
     cal.addFrame(uniformLab(50), flatPlate(), fullFrame(W, H));
@@ -129,10 +142,28 @@ describe('scoreBackgroundMask', () => {
     expect(s.falsePositive).toBeCloseTo(16 / 400, 9);
   });
 
+  it('counts a halo beside the head and shoulders, not along the body edge or lower down', () => {
+    const w = 100;
+    const h = 80;
+    const person = fillRect(emptyMask(w, h), w, 40, 10, 60, 70); // rows 10..69: head band ends at row 31
+    const background = fillRect(emptyMask(w, h), w, 40, 10, 60, 70);
+    fillRect(background, w, 65, 12, 70, 22); // 50 px beside the head, 5+ px from the person
+    fillRect(background, w, 60, 40, 63, 50); // edge at body height: neither halo nor outside
+    const near = emptyMask(w, h);
+    const halo = haloArea(person, w, h, near, emptyMask(w, h))!;
+    expect(halo.maxRow).toBeCloseTo(10 + 0.35 * 60, 9);
+    const zone = riderZone(person, w, h)!;
+    const s = scoreBackgroundMask(background, person, zone, w, h, halo);
+    expect(s.halo).toBeCloseTo(50 / 1200, 9);
+    expect(s.falsePositive).toBe(0);
+    expect(candidateScore(s)).toBeCloseTo(1 - HALO_PENALTY * (50 / 1200), 9);
+  });
+
   it('scores zero with no person', () => {
     expect(scoreBackgroundMask(emptyMask(W, H), emptyMask(W, H), fullFrame(W, H), W, H)).toEqual({
       recall: 0,
       falsePositive: 0,
+      halo: 0,
     });
   });
 });
@@ -222,7 +253,7 @@ describe('AutoTuner', () => {
     tuner.takeResult();
     for (let i = 0; i < 15; i++) tuner.addRiderFrame(riderFrame(), plate, riderMask, params, roi, buf);
     expect(tuner.state().phase).toBe('tuning');
-    for (let i = 0; i < 8 * 4; i++) tuner.addRiderFrame(riderFrame(), plate, riderMask, params, roi, buf);
+    for (let i = 0; i < 8 * 4 * CANDIDATE_FLOOR_FACTORS.length; i++) tuner.addRiderFrame(riderFrame(), plate, riderMask, params, roi, buf);
     expect(tuner.state().phase).toBe('tuned');
     const best = tuner.takeResult();
     expect(best?.lightnessWeight).toBe(0.4);

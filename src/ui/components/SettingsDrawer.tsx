@@ -1,4 +1,5 @@
 import { useEffect, useState, type CSSProperties, type ReactNode } from 'react';
+import { Icon } from './Icon';
 import type { CameraDevice } from '../../camera/devices';
 import { IDEAL_FPS, IDEAL_HEIGHT, IDEAL_WIDTH } from '../../camera/openCamera';
 import {
@@ -19,6 +20,7 @@ import {
 import type { StageStats } from './CameraStage';
 import { KIND_LABELS } from '../../metrics/positionKind';
 import { REFERENCE_HELP, wheelDiameterMm } from '../../calibration/combine';
+import type { PersistState } from '../../storage/persist';
 
 export type SegmenterStatus = 'loading' | 'ready' | 'failed';
 
@@ -54,6 +56,12 @@ interface Props {
   onBackToAuto: () => void;
   onPrintMarker: () => void;
   onClose: () => void;
+  /** Whether the browser promised to keep this site's data (null = not known yet). */
+  persist: PersistState | null;
+  positionCount: number;
+  sessionCount: number;
+  onBackup: () => void;
+  onRestore: (file: File) => void;
 }
 
 function fpsTone(fps: number): string {
@@ -79,7 +87,7 @@ export function SettingsDrawer(props: Props) {
       <header className="drawer-head">
         <h2>Settings</h2>
         <button className="btn" onClick={props.onClose} aria-label="Close settings" title="Close (Esc)">
-          ✕
+          <Icon name="close" />
         </button>
       </header>
 
@@ -101,7 +109,7 @@ export function SettingsDrawer(props: Props) {
             ))}
           </select>
           <button className="btn" onClick={props.onRescan} title="Look for cameras again (e.g. after connecting an iPhone)">
-            ↻ Rescan
+            Rescan
           </button>
         </div>
         <Check label="Mirror" hotkey="M" checked={settings.mirror} onChange={(v) => onChange({ mirror: v })} />
@@ -282,6 +290,15 @@ export function SettingsDrawer(props: Props) {
           onChange={(v) => onChange({ segmentation: { ...seg, usePersonMask: v } })}
           badge={<span className={`badge ${segmenterStatus === 'ready' ? 'tone-good' : segmenterStatus === 'failed' ? 'tone-bad' : ''}`}>{segmenterStatus}</span>}
         />
+        <Check
+          label="Follow slow light changes"
+          checked={seg.adaptBackground}
+          onChange={(v) => onChange({ segmentation: { ...seg, adaptBackground: v } })}
+        />
+        <p className="hint">
+          Daylight moving across the room slowly changes the empty background. With this on the background follows it (never where you
+          are), so a long ride does not drift. Needs the AI person mask.
+        </p>
         <Slider
           label="Threshold (× pixel noise)"
           value={seg.sensitivity}
@@ -428,6 +445,49 @@ export function SettingsDrawer(props: Props) {
           <dt>Screen awake</dt>
           <dd className={props.wakeLockActive ? 'tone-good' : ''}>{props.wakeLockActive ? 'On' : 'Off'}</dd>
         </dl>
+      </Section>
+
+      <Section title="Your data">
+        <p className="hint with-icon">
+          <Icon name="shield" /> Positions, sessions and settings are kept only in this browser. Nothing is sent anywhere: the app
+          blocks every connection to other sites.
+        </p>
+        <dl className="stat-list">
+          <dt>Saved</dt>
+          <dd>
+            {props.positionCount} position{props.positionCount === 1 ? '' : 's'} · {props.sessionCount} session
+            {props.sessionCount === 1 ? '' : 's'}
+          </dd>
+          <dt>Kept by the browser</dt>
+          <dd className={props.persist === 'persistent' ? 'tone-good' : props.persist === 'best-effort' ? 'tone-warn' : ''}>
+            {props.persist === 'persistent'
+              ? 'Yes, protected'
+              : props.persist === 'best-effort'
+                ? 'May be cleared when the disk is full'
+                : props.persist === 'unsupported'
+                  ? 'Unknown'
+                  : '…'}
+          </dd>
+        </dl>
+        {props.persist === 'best-effort' && <p className="hint">Make a backup now and then: the browser did not promise to keep the data.</p>}
+        <div className="seg-row">
+          <button className="btn" onClick={props.onBackup}>
+            <Icon name="download" /> Back up everything
+          </button>
+          <label className="btn file-btn">
+            <Icon name="upload" /> Restore…
+            <input
+              type="file"
+              accept="application/json,.json"
+              onChange={(e) => {
+                const file = e.target.files?.[0];
+                e.target.value = '';
+                if (file) props.onRestore(file);
+              }}
+            />
+          </label>
+        </div>
+        <p className="hint">One file with every position (silhouettes and snapshots), session and setting. Restoring adds to what is here.</p>
       </Section>
 
       <Section title="Help">

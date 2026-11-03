@@ -2,6 +2,8 @@ import { useEffect, useRef } from 'react';
 import { formatDuration, STRIP_MS, STRIP_STEP_MS, type HoldSummary, type StripCell } from '../../metrics/holdTracker';
 import type { TrainingReading } from '../../metrics/training';
 import { KIND_LABELS } from '../../metrics/positionKind';
+import { coachCue, cueText, type CueKind } from '../../metrics/coachCue';
+import { Icon, type IconName } from './Icon';
 import { CELL_CSS, ZONE_CSS } from '../zoneColor';
 
 interface Props {
@@ -12,9 +14,12 @@ interface Props {
   metersPerPixel: number | null;
   /** Depth correction for the body behind the bars (1 = none). */
   depth: number;
+  /** The target was recorded with other mask settings: its edges differ a little from today's. */
+  detectionChanged: boolean;
 }
 
 const PAUSED_CSS = 'rgba(148, 163, 184, 0.35)';
+const CUE_ICON: Record<CueKind, IconName> = { 'head-up': 'arrowDown', wider: 'narrow', left: 'arrowRight', right: 'arrowLeft' };
 
 /** "+3.4%"; rounded first so a tiny negative never shows as "-0.0%". */
 function percentText(delta: number | null): string {
@@ -47,7 +52,7 @@ function sideways(px: number | null, mpp: number | null): string {
  * Over the video while a target is active: how far you are from your most compact position,
  * and in which direction. Five-minute zone strip at the bottom.
  */
-export function TrainingHud({ reading, strip, targetName, metersPerPixel: barsScale, depth }: Props) {
+export function TrainingHud({ reading, strip, targetName, metersPerPixel: barsScale, depth, detectionChanged }: Props) {
   const { delta, zone, hold, shape } = reading;
   // Head, shoulders and elbows sit behind the bars: farther away, so each pixel there is longer.
   const metersPerPixel = barsScale === null ? null : barsScale * depth;
@@ -56,6 +61,8 @@ export function TrainingHud({ reading, strip, targetName, metersPerPixel: barsSc
   const measured = live || reading.kind !== null;
   const zoneClass = live ? `zone-${zone}` : 'zone-paused';
   const apart = reading.kind === 'basebar' || reading.kind === 'climb' ? reading.kind : null;
+  // Out of green on the extensions: say what moved, with an arrow pointing the way back.
+  const cue = live && zone !== 'green' && reading.kind !== 'basebar' ? coachCue(shape, metersPerPixel) : null;
 
   return (
     <>
@@ -92,10 +99,21 @@ export function TrainingHud({ reading, strip, targetName, metersPerPixel: barsSc
             value={formatDuration(hold.greenMs)}
             unit={hold.activeMs > 0 ? `${Math.round(hold.greenShare * 100)}%` : undefined}
           />
-          <HudStat label="Streak · best" value={formatDuration(hold.currentGreenStreakMs)} unit={formatDuration(hold.bestGreenStreakMs)} />
         </div>
         <InPosition hold={hold} kind={reading.kind} perfect={zone === 'green'} />
       </div>
+      {cue && (
+        <div className={`hud-cue zone-${zone}`} role="status">
+          <Icon name={CUE_ICON[cue.kind]} size={28} />
+          {cueText(cue)}
+        </div>
+      )}
+      {!cue && reading.newBest && (
+        <div className="hud-cue hud-cue-best" role="status">
+          <Icon name="star" size={24} />
+          More compact than your target for 30 s — press T to record it
+        </div>
+      )}
       {apart && !live && !reading.onBreak && (
         <div className="hud-paused hud-kind" style={{ borderColor: CELL_CSS[apart] }}>
           {KIND_LABELS[apart]} — {apart === 'climb' ? 'not counted' : 'counted apart'}
@@ -110,8 +128,14 @@ export function TrainingHud({ reading, strip, targetName, metersPerPixel: barsSc
       ) : (
         !measured && <div className="hud-paused">Paused — get back on the bike in view</div>
       )}
-      {delta?.basis === 'px' && (
+      {delta?.basis === 'px' ? (
         <div className="hud-note">Comparing pixels (not calibrated) — keep the camera exactly where it was</div>
+      ) : (
+        detectionChanged && (
+          <div className="hud-note">
+            Detection settings changed since {targetName} was recorded — it may read a few % off. Record it again for a fair match.
+          </div>
+        )
       )}
       <ZoneStrip strip={strip} />
     </>
@@ -144,6 +168,9 @@ function InPosition({ hold, kind, perfect }: { hold: HoldSummary; kind: Training
       </div>
       <span className="hud-unit">
         {formatDuration(hold.greenMs + hold.yellowMs)} of {formatDuration(hold.activeMs)}
+      </span>
+      <span className="hud-unit" title="Time in green without a break, and the longest so far">
+        Green streak {formatDuration(hold.currentGreenStreakMs)} · best {formatDuration(hold.bestGreenStreakMs)}
       </span>
       {hold.kindMs.basebar + hold.kindMs.climb > 0 && (
         <span className="hud-unit hud-kinds">

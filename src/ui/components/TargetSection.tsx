@@ -1,8 +1,9 @@
 import { useEffect, useState } from 'react';
+import { Icon } from './Icon';
 import type { RecordedTarget, RecorderState } from '../../metrics/targetRecorder';
 import { TARGET_RECORD_MS } from '../../metrics/targetRecorder';
 import { KIND_LABELS, POSITION_KINDS, type PositionKind } from '../../metrics/positionKind';
-import type { SavedPosition } from '../../storage/positions';
+import type { DetectionSnapshot, SavedPosition } from '../../storage/positions';
 import { CELL_CSS } from '../zoneColor';
 
 const pxFormat = new Intl.NumberFormat('en-US', { maximumFractionDigits: 0 });
@@ -10,6 +11,26 @@ const pxFormat = new Intl.NumberFormat('en-US', { maximumFractionDigits: 0 });
 export function formatArea(p: { areaM2: number | null; areaPx: number }): string {
   return p.areaM2 !== null ? `${p.areaM2.toFixed(3)} m²` : `${pxFormat.format(p.areaPx)} px`;
 }
+
+/** "Today 14:02", "Yesterday 09:10", "3 Nov". */
+export function formatWhen(ms: number, now = Date.now()): string {
+  const d = new Date(ms);
+  const day = (t: number) => new Date(t).toDateString();
+  const time = d.toLocaleTimeString(undefined, { hour: '2-digit', minute: '2-digit' });
+  if (day(ms) === day(now)) return `Today ${time}`;
+  if (day(ms) === day(now - 86_400_000)) return `Yesterday ${time}`;
+  return d.toLocaleDateString(undefined, { day: 'numeric', month: 'short' });
+}
+
+/**
+ * A target held less steadily than half the yellow limit makes the colour flicker on its own:
+ * the measurement noise is then a big part of the zone.
+ */
+export function steadyEnough(steadiness: number, yellowLimit: number): boolean {
+  return steadiness <= yellowLimit / 2;
+}
+
+const steadyText = (s: number) => `±${(s * 100).toFixed(1)}%`;
 
 /** Object URL for a blob, revoked when it changes or the component goes away. */
 export function useObjectUrl(blob: Blob | null): string | null {
@@ -29,6 +50,8 @@ export function useObjectUrl(blob: Blob | null): string | null {
 export interface PendingTarget {
   rec: RecordedTarget;
   snapshot: Blob | null;
+  /** Mask settings while it was recorded (auto-tune may change them before Save). */
+  detection: DetectionSnapshot;
 }
 
 interface Props {
@@ -42,6 +65,8 @@ interface Props {
   handsFree: boolean;
   /** Next default name per kind, e.g. "Aero 3", "Base bar". */
   defaultNames: Record<PositionKind, string>;
+  /** Yellow zone limit (0.04 = 4 %), to judge how steady a recording was. */
+  yellowLimit: number;
   onRecord: () => void;
   onCancelRecord: () => void;
   onSave: (name: string, kind: PositionKind) => void;
@@ -60,7 +85,16 @@ export function TargetSection(props: Props) {
 
   let body;
   if (pending) {
-    body = <SaveForm pending={pending} defaultNames={props.defaultNames} onSave={props.onSave} onDiscard={props.onDiscard} />;
+    body = (
+      <SaveForm
+        pending={pending}
+        defaultNames={props.defaultNames}
+        yellowLimit={props.yellowLimit}
+        onSave={props.onSave}
+        onDiscard={props.onDiscard}
+        onRetry={props.onRecord}
+      />
+    );
   } else if (countdown !== null || recorder.status === 'recording') {
     const seconds = recorder.status === 'recording' ? Math.floor((recorder.progress * TARGET_RECORD_MS) / 1000) : 0;
     body = (
@@ -104,6 +138,7 @@ export function TargetSection(props: Props) {
               position={p}
               active={p.id === activeId}
               mirror={props.mirror}
+              yellowLimit={props.yellowLimit}
               onSelect={() => p.kind === 'aero' && props.onSelect(p.id === activeId ? null : p.id)}
               onDelete={() => props.onDelete(p.id)}
             />
@@ -148,14 +183,20 @@ export function TargetSection(props: Props) {
 function SaveForm({
   pending,
   defaultNames,
+  yellowLimit,
   onSave,
   onDiscard,
+  onRetry,
 }: {
   pending: PendingTarget;
   defaultNames: Record<PositionKind, string>;
+  yellowLimit: number;
   onSave: (name: string, kind: PositionKind) => void;
   onDiscard: () => void;
+  onRetry: () => void;
 }) {
+  const steadiness = pending.rec.steadiness;
+  const shaky = steadiness !== null && !steadyEnough(steadiness, yellowLimit);
   const [kind, setKind] = useState<PositionKind>('aero');
   const [name, setName] = useState(defaultNames.aero);
   // Follow the kind with the default name until the rider types their own.
@@ -172,10 +213,22 @@ function SaveForm({
         onSave(name, kind);
       }}
     >
-      <p className="hint tone-good">
-        ✓ Recorded {formatArea(pending.rec)}
+      <p className="hint tone-good with-icon">
+        <Icon name="check" /> Recorded {formatArea(pending.rec)}
         {pending.rec.areaM2 === null && ' (not calibrated — compared in pixels)'}
+        {steadiness !== null && !shaky && ` · held steady ${steadyText(steadiness)}`}
       </p>
+      {shaky && (
+        <div className="notice-inline tone-warn">
+          <p className="hint with-icon">
+            <Icon name="warning" /> Not steady: the area moved {steadyText(steadiness)} while recording, and yellow starts at{' '}
+            {Math.round(yellowLimit * 100)}%. The colour would flicker on its own. Hold still and record again, or save it anyway.
+          </p>
+          <button className="btn" type="button" onClick={onRetry}>
+            Record again
+          </button>
+        </div>
+      )}
       <div className="seg-row" role="radiogroup" aria-label="Kind of position">
         {POSITION_KINDS.map((k) => (
           <button
@@ -223,11 +276,12 @@ interface RowProps {
   position: SavedPosition;
   active: boolean;
   mirror: boolean;
+  yellowLimit: number;
   onSelect: () => void;
   onDelete: () => void;
 }
 
-function PositionRow({ position, active, mirror, onSelect, onDelete }: RowProps) {
+function PositionRow({ position, active, mirror, yellowLimit, onSelect, onDelete }: RowProps) {
   const url = useObjectUrl(position.snapshot);
   // Confirm inside the row: browser confirm() dialogs are not shown everywhere (e.g. embedded pages).
   const [confirming, setConfirming] = useState(false);
@@ -258,8 +312,19 @@ function PositionRow({ position, active, mirror, onSelect, onDelete }: RowProps)
         {url ? <img className={`thumb${mirror ? ' mirrored' : ''}`} src={url} alt="" /> : <span className="thumb" />}
         <span className="position-text">
           <span className="position-name">{position.name}</span>
-          <span className="hint">
-            {formatArea(position)} · {new Date(position.createdAt).toLocaleDateString()}
+          <span className="hint position-meta">
+            {formatArea(position)}
+            {position.steadiness != null && (
+              <span
+                className={steadyEnough(position.steadiness, yellowLimit) ? '' : 'tone-warn'}
+                title="How steady the position was held while it was recorded"
+              >
+                {' · '}
+                {steadyText(position.steadiness)}
+              </span>
+            )}
+            {' · '}
+            {formatWhen(position.createdAt)}
           </span>
         </span>
         {active && <span className="position-badge">Target</span>}
@@ -270,7 +335,7 @@ function PositionRow({ position, active, mirror, onSelect, onDelete }: RowProps)
         )}
       </button>
       <button className="btn btn-icon" onClick={() => setConfirming(true)} aria-label={`Delete ${position.name}`} title="Delete">
-        ✕
+        <Icon name="close" />
       </button>
     </li>
   );

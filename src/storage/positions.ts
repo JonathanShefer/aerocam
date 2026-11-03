@@ -1,5 +1,29 @@
 import { POSITION_KINDS, type PositionKind } from '../metrics/positionKind';
 import type { Point, RecordedTarget, UpperBody } from '../metrics/targetRecorder';
+import { isRecord, positive } from './validate';
+
+/**
+ * Mask settings a position was recorded with. The silhouette edge depends on them (a heavier
+ * lightness weight takes in more shadow), so a target from another session with other settings
+ * reads a few % off even when the rider is in exactly the same position.
+ */
+export interface DetectionSnapshot {
+  lightnessWeight: number;
+  minColorDistance: number;
+  sensitivity: number;
+  usePersonMask: boolean;
+}
+
+/** Settings far enough apart to shift the silhouette edge visibly. */
+export function detectionDiffers(a: DetectionSnapshot, b: DetectionSnapshot): boolean {
+  const ratio = (x: number, y: number) => Math.max(x, y) / Math.max(1e-9, Math.min(x, y));
+  return (
+    Math.abs(a.lightnessWeight - b.lightnessWeight) > 0.05 ||
+    ratio(a.minColorDistance, b.minColorDistance) > 1.25 ||
+    Math.abs(a.sensitivity - b.sensitivity) > 0.25 ||
+    a.usePersonMask !== b.usePersonMask
+  );
+}
 
 /** A saved target position. Stored only in this browser's IndexedDB. */
 export interface SavedPosition {
@@ -19,6 +43,10 @@ export interface SavedPosition {
   markerCenter: Point | null;
   /** Upper-body reference; null for positions saved before it existed. */
   upper: UpperBody | null;
+  /** How steady it was held while recorded (0.01 = ±1 %); null for older positions. */
+  steadiness: number | null;
+  /** Mask settings when recorded; null for older positions. */
+  detection: DetectionSnapshot | null;
   /** JPEG of the camera frame at the end of the recording (raw, not mirrored). */
   snapshot: Blob | null;
 }
@@ -29,6 +57,7 @@ export function positionFromRecording(
   snapshot: Blob | null,
   now = Date.now(),
   kind: PositionKind = 'aero',
+  detection: DetectionSnapshot | null = null,
 ): SavedPosition {
   return {
     id: `pos-${now.toString(36)}-${Math.random().toString(36).slice(2, 8)}`,
@@ -45,15 +74,13 @@ export function positionFromRecording(
     maskHeight: rec.maskHeight,
     markerCenter: rec.markerCenter,
     upper: rec.upper,
+    steadiness: rec.steadiness,
+    detection,
     snapshot,
   };
 }
 
-function isRecord(v: unknown): v is Record<string, unknown> {
-  return typeof v === 'object' && v !== null && !Array.isArray(v);
-}
 
-const positive = (v: unknown): v is number => typeof v === 'number' && Number.isFinite(v) && v > 0;
 const positiveInt = (v: unknown): v is number => positive(v) && Number.isInteger(v);
 
 /** Validate a stored record; anything malformed is dropped rather than crashing the app. */
@@ -85,6 +112,21 @@ export function parsePosition(v: unknown): SavedPosition | null {
       };
     }
   }
+  const steady = v['steadiness'];
+  const det = v['detection'];
+  const detection: DetectionSnapshot | null =
+    isRecord(det) &&
+    positive(det['lightnessWeight']) &&
+    positive(det['minColorDistance']) &&
+    positive(det['sensitivity']) &&
+    typeof det['usePersonMask'] === 'boolean'
+      ? {
+          lightnessWeight: det['lightnessWeight'],
+          minColorDistance: det['minColorDistance'],
+          sensitivity: det['sensitivity'],
+          usePersonMask: det['usePersonMask'],
+        }
+      : null;
   const blob = typeof Blob !== 'undefined' && snapshot instanceof Blob ? snapshot : null;
   const kind = (POSITION_KINDS as readonly unknown[]).includes(v['kind']) ? (v['kind'] as PositionKind) : 'aero';
   return {
@@ -102,6 +144,8 @@ export function parsePosition(v: unknown): SavedPosition | null {
     maskHeight,
     markerCenter: center,
     upper: upperBody,
+    steadiness: typeof steady === 'number' && Number.isFinite(steady) && steady >= 0 ? steady : null,
+    detection,
     snapshot: blob,
   };
 }
@@ -150,8 +194,14 @@ function openDb(): Promise<IDBDatabase> {
       if (!db.objectStoreNames.contains(STORE)) db.createObjectStore(STORE, { keyPath: 'id' });
       if (!db.objectStoreNames.contains(SESSIONS_STORE)) db.createObjectStore(SESSIONS_STORE, { keyPath: 'id' });
     };
-    req.onsuccess = () => resolve(req.result);
+    req.onsuccess = () => {
+      const db = req.result;
+      // A newer version opened in another tab: let it upgrade instead of blocking it.
+      db.onversionchange = () => db.close();
+      resolve(db);
+    };
     req.onerror = () => reject(req.error ?? new Error('IndexedDB open failed'));
+    req.onblocked = () => reject(new Error('AeroCam is open in another tab with an older version — close it and reload.'));
   });
 }
 
@@ -173,6 +223,11 @@ export function runOn<T>(storeName: string, mode: IDBTransactionMode, op: (store
         tx.onerror = () => {
           db.close();
           reject(tx.error ?? new Error('IndexedDB transaction failed'));
+        };
+        // Aborts (disk full, quota) do not always raise an error event first.
+        tx.onabort = () => {
+          db.close();
+          reject(tx.error ?? new Error('IndexedDB transaction aborted'));
         };
       }),
   );

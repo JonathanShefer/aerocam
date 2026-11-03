@@ -1,4 +1,5 @@
 import { useState } from 'react';
+import { Icon } from './Icon';
 import { formatDuration } from '../../metrics/holdTracker';
 import type { PositionKind } from '../../metrics/positionKind';
 import { analyzeSession, sessionToCsv, type SessionRecord } from '../../metrics/session';
@@ -44,7 +45,9 @@ export function SessionSection({ running, elapsedS, hasTarget, sessionCount, onS
       <h3 className="panel-title">Session</h3>
       {running ? (
         <div className="seg-row">
-          <span className="session-clock">● {formatDuration(elapsedS * 1000)}</span>
+          <span className="session-clock">
+            <span className="rec-dot" aria-hidden /> {formatDuration(elapsedS * 1000)}
+          </span>
           <button className="btn btn-primary" onClick={onStop}>
             Stop and analyse
           </button>
@@ -145,7 +148,7 @@ export function SessionSummary({ session, onClose }: { session: SessionRecord; o
             Session · {dateLabel(session.startedAt)} · {formatDuration(session.durationS * 1000)}
           </h2>
           <button className="btn" onClick={onClose} aria-label="Close" title="Close (Esc)">
-            ✕
+            <Icon name="close" />
           </button>
         </header>
         <p className="hint">
@@ -187,21 +190,23 @@ export function SessionHistory({ sessions, onOpen, onDelete, onClose }: HistoryP
   const trend = [...analysed].reverse();
   const tw = 640;
   const th = 80;
-  const points = trend.map(({ a }, i) => `${trend.length > 1 ? (i / (trend.length - 1)) * tw : tw / 2},${th - 8 - a.green * (th - 16)}`);
+  const line = (share: (a: (typeof trend)[number]['a']) => number) =>
+    trend.map(({ a }, i) => `${trend.length > 1 ? (i / (trend.length - 1)) * tw : tw / 2},${th - 8 - share(a) * (th - 16)}`).join(' ');
   return (
     <div className="compare-backdrop" role="dialog" aria-label="Session history">
       <div className="compare panel">
         <header className="drawer-head">
           <h2>Session history</h2>
           <button className="btn" onClick={onClose} aria-label="Close" title="Close (Esc)">
-            ✕
+            <Icon name="close" />
           </button>
         </header>
         {trend.length > 1 && (
-          <svg className="session-chart" viewBox={`0 0 ${tw} ${th}`} role="img" aria-label="Time in green per session, oldest to newest">
-            <polyline points={points.join(' ')} className="chart-line" />
+          <svg className="session-chart" viewBox={`0 0 ${tw} ${th}`} role="img" aria-label="In position and in green per session, oldest to newest">
+            <polyline points={line((a) => a.inPosition)} className="chart-line" />
+            <polyline points={line((a) => a.green)} className="chart-line chart-line-green" />
             <text x="4" y="12" className="chart-label">
-              time in green, oldest → newest
+              in position (blue) and in green, oldest → newest
             </text>
           </svg>
         )}
@@ -225,6 +230,12 @@ export function SessionHistory({ sessions, onOpen, onDelete, onClose }: HistoryP
                   <button className="btn-link" onClick={() => onOpen(s)}>
                     {dateLabel(s.startedAt)}
                   </button>
+                  {s.inProgress && (
+                    <span className="badge tone-warn" title="The app closed before Stop: saved up to the last autosave">
+                      {' '}
+                      not stopped
+                    </span>
+                  )}
                 </td>
                 <td>{s.targetName ?? '–'}</td>
                 <td className="num">{formatDuration(s.durationS * 1000)}</td>
@@ -244,7 +255,7 @@ export function SessionHistory({ sessions, onOpen, onDelete, onClose }: HistoryP
                     </span>
                   ) : (
                     <button className="btn btn-icon" onClick={() => setConfirmId(s.id)} aria-label="Delete session">
-                      ✕
+                      <Icon name="close" />
                     </button>
                   )}
                 </td>

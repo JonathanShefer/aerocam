@@ -93,6 +93,20 @@ describe('analyzeSession', () => {
   });
 });
 
+describe('SessionRecorder.snapshot', () => {
+  it('copies the session so far without stopping it', () => {
+    const r = new SessionRecorder();
+    r.start(0, 1, null, null);
+    r.add(500, { areaPx: 1, metersPerPixel: null, delta: 0, zone: 'green' });
+    const snap = r.snapshot(1000, 's1')!;
+    r.add(1500, { areaPx: 2, metersPerPixel: null, delta: 0, zone: 'green' });
+    expect(snap.inProgress).toBe(true);
+    expect(snap.rows).toHaveLength(1);
+    expect(r.running).toBe(true);
+    expect(r.stop(2000, 's1')!.rows).toHaveLength(2);
+  });
+});
+
 describe('sessionToCsv', () => {
   it('writes a header and one line per second', () => {
     const csv = sessionToCsv({
@@ -103,10 +117,12 @@ describe('sessionToCsv', () => {
       targetName: null,
       metersPerPixel: null,
       rows: [
-        { t: 0, areaPx: 100, areaM2: 0.4, delta: 0.012345, zone: 'green' },
-        { t: 1, areaPx: 0, areaM2: null, delta: null, zone: null },
+        { t: 0, areaPx: 100, areaM2: 0.4, delta: 0.012345, zone: 'green', kind: 'aero' },
+        { t: 1, areaPx: 0, areaM2: null, delta: null, zone: null, onBreak: true },
       ],
     });
-    expect(csv).toBe('t_s,area_px,area_m2,delta_pct,zone,up_px,side_right_px,width_px\n0,100,0.4000,1.23,green,,,\n1,0,,,paused,,,\n');
+    expect(csv).toBe(
+      't_s,area_px,area_m2,delta_pct,zone,position,on_break,up_px,side_right_px,width_px\n0,100,0.4000,1.23,green,aero,0,,,\n1,0,,,paused,,1,,,\n',
+    );
   });
 });

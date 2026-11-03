@@ -1,10 +1,11 @@
 import { describe, expect, it } from 'vitest';
 import { cueDue, dominantZone, formatDuration, HoldTracker, MAX_STEP_MS, STRIP_MS, STRIP_STEP_MS } from '../src/metrics/holdTracker';
-import { markerShift, TrainingController, type TrainingFrame, type TrainingTarget } from '../src/metrics/training';
-import { TargetRecorder, TARGET_RECORD_MS, type FrameSample } from '../src/metrics/targetRecorder';
-import { classifyDelta, targetDelta, type TargetArea } from '../src/metrics/zones';
+import { NEW_BEST_MS, TrainingController, type TrainingFrame, type TrainingTarget } from '../src/metrics/training';
+import { steadiness, TargetRecorder, TARGET_RECORD_MS, type FrameSample } from '../src/metrics/targetRecorder';
+import { classifyDelta, targetDelta, ZoneClassifier, type TargetArea } from '../src/metrics/zones';
 import { countForeground } from '../src/vision/maskOps';
-import { excessOverTarget, maskOutline, shiftMask } from '../src/vision/targetMask';
+import { excessOverTarget, maskOutline, warpMask } from '../src/vision/targetMask';
+import { alignByMarker, IDENTITY, translation } from '../src/vision/alignment';
 import { emptyMask, fillRect } from './helpers';
 
 const T = { yellowAbove: 0.02, redAbove: 0.05 };
@@ -149,12 +150,12 @@ describe('target masks', () => {
     const target = fillRect(emptyMask(w, h), w, 20, 20, 60, 60); // 40×40
     const live = fillRect(emptyMask(w, h), w, 20, 10, 60, 60); // 10 rows higher: head up
     const out = emptyMask(w, h);
-    expect(excessOverTarget(live, target, w, h, 0, 0, out)).toBe(400);
+    expect(excessOverTarget(live, target, w, h, IDENTITY, out)).toBe(400);
     expect(countForeground(out)).toBe(400);
     // Same live shape shifted right by 5: the target moved with the marker → nothing extra.
     const moved = fillRect(emptyMask(w, h), w, 25, 20, 65, 60);
-    expect(excessOverTarget(moved, target, w, h, 5, 0, out)).toBe(0);
-    expect(excessOverTarget(moved, target, w, h, 0, 0, out)).toBe(200);
+    expect(excessOverTarget(moved, target, w, h, translation(5, 0), out)).toBe(0);
+    expect(excessOverTarget(moved, target, w, h, IDENTITY, out)).toBe(200);
   });
 
   it('finds the outline of a rectangle', () => {
@@ -166,10 +167,25 @@ describe('target masks', () => {
   it('shifts a mask and clips at the frame', () => {
     const m = fillRect(emptyMask(w, h), w, 90, 0, 100, 10); // 100 px
     const out = emptyMask(w, h);
-    shiftMask(m, w, h, 5, 2, out);
+    warpMask(m, w, h, translation(5, 2), out);
     expect(countForeground(out)).toBe(5 * 10); // 5 columns fall off the right edge
-    expect(markerShift({ x: 100, y: 100 }, { x: 120, y: 90 }, 0.5)).toEqual({ dx: 10, dy: -5 });
-    expect(markerShift(null, { x: 1, y: 1 }, 0.5)).toEqual({ dx: 0, dy: 0 });
+    expect(alignByMarker({ x: 100, y: 100 }, { x: 120, y: 90 }, null, null, 0.5)).toEqual({ scale: 1, dx: 10, dy: -5 });
+    expect(alignByMarker(null, { x: 1, y: 1 }, 0.001, 0.001, 0.5)).toEqual(IDENTITY);
+  });
+
+  it('scales a saved mask about the marker when the camera stands closer', () => {
+    // Saved at 1.5 mm/px, now 1.0 mm/px: everything looks 1.5× bigger, anchored at the marker.
+    const a = alignByMarker({ x: 100, y: 100 }, { x: 120, y: 90 }, 0.0015, 0.001, 0.5);
+    expect(a.scale).toBeCloseTo(1.5, 10);
+    expect(a.dx).toBeCloseTo((120 - 150) * 0.5, 10);
+    expect(a.dy).toBeCloseTo((90 - 150) * 0.5, 10);
+    // A 10×10 square becomes 15×15 = 225 px.
+    const m = fillRect(emptyMask(w, h), w, 20, 20, 30, 30);
+    const out = emptyMask(w, h);
+    warpMask(m, w, h, { scale: 1.5, dx: 0, dy: 0 }, out);
+    expect(countForeground(out)).toBe(225);
+    // A silly scale ratio (wrong reading) is ignored: translation only.
+    expect(alignByMarker({ x: 0, y: 0 }, { x: 0, y: 0 }, 0.004, 0.001, 1).scale).toBe(1);
   });
 });
 
@@ -246,6 +262,7 @@ describe('TrainingController', () => {
     mask,
     maskWidth: 100,
     maskHeight: 100,
+    metersPerPixel: null,
     markerCenter: { x: 640, y: 500 },
     upper: null,
   };
@@ -328,10 +345,11 @@ describe('position kinds', () => {
     mask: aeroMask,
     maskWidth: 100,
     maskHeight: 100,
+    metersPerPixel: null,
     markerCenter: { x: 640, y: 500 },
     upper: null,
   };
-  const ref = { kind: 'basebar' as const, mask: baseMask, maskWidth: 100, maskHeight: 100, markerCenter: { x: 640, y: 500 } };
+  const ref = { kind: 'basebar' as const, mask: baseMask, maskWidth: 100, maskHeight: 100, markerCenter: { x: 640, y: 500 }, metersPerPixel: null };
   const frame = (t: number, mask: Uint8Array, px = 104_000): TrainingFrame => ({ ...sample(t, px, mask), smoothedPx: px });
   /** Feed `ms` of one silhouette at 10 Hz from `t`; returns the last time. */
   const ride = (c: TrainingController, t: number, ms: number, mask: Uint8Array, px?: number) => {
@@ -392,7 +410,7 @@ describe('training performance', () => {
     const mask = fillRect(emptyMask(w, h), w, 200, 60, 440, 360);
     const live = fillRect(emptyMask(w, h), w, 195, 50, 445, 360);
     const c = new TrainingController(T);
-    c.setTarget({ areaPx: 100_000, areaM2: null, cameraWidth: 1280, cameraHeight: 720, mask, maskWidth: w, maskHeight: h, markerCenter: { x: 640, y: 500 }, upper: null });
+    c.setTarget({ areaPx: 100_000, areaM2: null, cameraWidth: 1280, cameraHeight: 720, mask, maskWidth: w, maskHeight: h, markerCenter: { x: 640, y: 500 }, metersPerPixel: null, upper: null });
     const f = (t: number): TrainingFrame => ({
       t,
       areaPx: 104_000,
@@ -434,6 +452,7 @@ describe('upper-body basis', () => {
     mask: rider(10),
     maskWidth: w,
     maskHeight: w,
+    metersPerPixel: null,
     markerCenter: null,
     upper: { splitRow: 50, areaPx: 1300 * 100, areaM2: null, headHeightPx: 400, widthPx: 400, centerXPx: 495 },
   };
@@ -495,5 +514,103 @@ describe('upper-body basis', () => {
     const r = old.update(frame(0, rider(10), 2100 * 100));
     expect(r.basis).toBe('whole');
     expect(r.shape).toBeNull();
+  });
+});
+
+describe('ZoneClassifier (hysteresis)', () => {
+  it('enters worse zones at once and better ones only clearly below the limit', () => {
+    const z = new ZoneClassifier();
+    // T: yellow above 2 %, red above 5 %; band = 15 % of 2 % = 0.3 points.
+    expect(z.classify(0.025, T)).toBe('yellow');
+    expect(z.classify(0.019, T)).toBe('yellow'); // just under the line: held
+    expect(z.classify(0.016, T)).toBe('green');
+    expect(z.classify(0.06, T)).toBe('red');
+    expect(z.classify(0.048, T)).toBe('red');
+    expect(z.classify(0.045, T)).toBe('yellow');
+    expect(z.classify(0.0, T)).toBe('green');
+  });
+});
+
+describe('steadiness', () => {
+  it('is half the 10–90 % range over the median', () => {
+    expect(steadiness([100, 100, 100, 100, 100])).toBe(0);
+    expect(steadiness([90, 95, 100, 105, 110])).toBeCloseTo(0.1, 10);
+    expect(steadiness([100, 101])).toBeNull();
+  });
+
+  it('is measured by the recorder on the smoothed area', () => {
+    const r = new TargetRecorder(6_000);
+    r.start();
+    const m = fillRect(emptyMask(100, 100), 100, 20, 20, 70, 70);
+    for (let t = 0; t <= 6_000; t += 100) r.add(sample(t, 100_000, m));
+    expect(r.takeResult()!.steadiness).toBe(0);
+  });
+});
+
+describe('TrainingController matching', () => {
+  const mask = fillRect(emptyMask(100, 100), 100, 20, 20, 70, 70);
+  const target: TrainingTarget = {
+    areaPx: 100_000,
+    areaM2: 0.4,
+    cameraWidth: 1280,
+    cameraHeight: 720,
+    mask,
+    maskWidth: 100,
+    maskHeight: 100,
+    metersPerPixel: 0.002,
+    markerCenter: { x: 640, y: 500 },
+    upper: null,
+  };
+
+  it('pauses at once when the raw frame shows the rider gone, before the median catches up', () => {
+    const c = new TrainingController(T);
+    c.setTarget(target);
+    expect(c.update({ ...sample(0, 100_000, mask), smoothedPx: 100_000 }).zone).toBe('green');
+    expect(c.update({ ...sample(100, 10_000, mask), smoothedPx: 100_000 }).zone).toBeNull();
+  });
+
+  it('judges afresh after a pause: no hysteresis carried over from before', () => {
+    const c = new TrainingController(T);
+    c.setTarget(target);
+    expect(c.update({ ...sample(0, 110_000, mask), smoothedPx: 110_000 }).zone).toBe('red');
+    expect(c.update({ ...sample(100, 10_000, mask), smoothedPx: 10_000 }).zone).toBeNull();
+    // Back at +1.9 % (just under the 2 % limit): green, not held in yellow by the old red.
+    expect(c.update({ ...sample(200, 101_900, mask), smoothedPx: 101_900 }).zone).toBe('green');
+  });
+
+  it('does not suggest a new target for a drop that looks like a lost body part', () => {
+    const c = new TrainingController(T);
+    c.setTarget(target);
+    let r = c.update({ ...sample(0, 80_000, mask), smoothedPx: 80_000 });
+    for (let t = 100; t <= NEW_BEST_MS + 500; t += 100) r = c.update({ ...sample(t, 80_000, mask), smoothedPx: 80_000 });
+    expect(r.newBest).toBe(false);
+  });
+
+  it('suggests a new target after 30 s clearly more compact than the old one', () => {
+    const c = new TrainingController(T);
+    c.setTarget(target);
+    let r = c.update({ ...sample(0, 95_000, mask), smoothedPx: 95_000 });
+    for (let t = 100; t < NEW_BEST_MS; t += 100) r = c.update({ ...sample(t, 95_000, mask), smoothedPx: 95_000 });
+    expect(r.newBest).toBe(false);
+    r = c.update({ ...sample(NEW_BEST_MS + 100, 95_000, mask), smoothedPx: 95_000 });
+    expect(r.newBest).toBe(true);
+    expect(r.zone).toBe('green');
+  });
+
+  it('scales a target from another session: camera 1.5× closer reads no head or width change', () => {
+    // Saved: head 10 rows (72 camera px) above the bars, 20 columns wide (256 px), at 2 mm/px.
+    const c = new TrainingController(T);
+    c.setTarget({
+      ...target,
+      // Saved at 3 mm/px, live at 2 mm/px (camera closer): everything looks 1.5× bigger.
+      metersPerPixel: 0.003,
+      upper: { splitRow: 50, areaPx: 40_000, areaM2: null, headHeightPx: 72, widthPx: 256, centerXPx: (49.5 * 12.8 + 320) / 1.5 },
+    });
+    // The same pose 1.5× bigger: 15 rows above the bars, 30 columns wide, centred on column 49.5.
+    const live = fillRect(fillRect(emptyMask(100, 100), 100, 35, 35, 65, 50), 100, 40, 50, 60, 90);
+    const r = c.update({ ...sample(0, 150_000, live, { metersPerPixel: 0.002, splitRow: 50 }), smoothedPx: 150_000 });
+    expect(r.shape!.upPx).toBeCloseTo(0, 6);
+    expect(r.shape!.widthPx).toBeCloseTo(0, 6);
+    expect(r.shape!.sideRightPx!).toBeCloseTo(0, 6);
   });
 });

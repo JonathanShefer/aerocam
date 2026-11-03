@@ -1,6 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import { KIND_SWITCH_MS, KindTracker, MIN_KIND_MATCH, overlapScore, pickKind, RollingMax } from '../src/metrics/positionKind';
 import { emptyMask, fillRect } from './helpers';
+import { IDENTITY, translation } from '../src/vision/alignment';
 
 describe('overlapScore', () => {
   // fillRect(mask, width, x0, y0, x1, y1): x1 / y1 exclusive.
@@ -8,26 +9,31 @@ describe('overlapScore', () => {
 
   it('is 1 for identical masks and 0 for disjoint ones', () => {
     const a = rect(20, 20, 60, 60);
-    expect(overlapScore(a, a, 100, 100, 0, 0)).toBe(1);
-    expect(overlapScore(a, rect(70, 70, 90, 90), 100, 100, 0, 0)).toBe(0);
-    expect(overlapScore(emptyMask(100, 100), emptyMask(100, 100), 100, 100, 0, 0)).toBe(0);
+    expect(overlapScore(a, a, 100, 100, IDENTITY)).toBe(1);
+    expect(overlapScore(a, rect(70, 70, 90, 90), 100, 100, IDENTITY)).toBe(0);
+    expect(overlapScore(emptyMask(100, 100), emptyMask(100, 100), 100, 100, IDENTITY)).toBe(0);
   });
 
   it('gives intersection over union of known areas', () => {
     // 40×40 vs the same shifted 10 px right: overlap 30×40 = 1200, union 50×40 = 2000.
-    expect(overlapScore(rect(20, 20, 60, 60), rect(30, 20, 70, 60), 100, 100, 0, 0)).toBeCloseTo(0.6, 10);
+    expect(overlapScore(rect(20, 20, 60, 60), rect(30, 20, 70, 60), 100, 100, IDENTITY)).toBeCloseTo(0.6, 10);
   });
 
   it('aligns the reference by the marker shift', () => {
-    expect(overlapScore(rect(30, 25, 70, 65), rect(20, 20, 60, 60), 100, 100, 10, 5)).toBe(1);
+    expect(overlapScore(rect(30, 25, 70, 65), rect(20, 20, 60, 60), 100, 100, translation(10, 5))).toBe(1);
+  });
+
+  it('compares a reference saved with the camera farther away', () => {
+    // Saved 20×20 at scale 1, live 30×30 at 1.5× (camera closer): full overlap once scaled.
+    expect(overlapScore(rect(30, 30, 60, 60), rect(20, 20, 40, 40), 100, 100, { scale: 1.5, dx: 0, dy: 0 })).toBe(1);
   });
 
   it('counts only the rows above the bars line', () => {
     // Same upper body above row 50, legs different below it.
     const live = fillRect(rect(30, 10, 70, 50), 100, 10, 50, 90, 90);
     const ref = fillRect(rect(30, 10, 70, 50), 100, 40, 50, 60, 90);
-    expect(overlapScore(live, ref, 100, 100, 0, 0, 50)).toBe(1);
-    expect(overlapScore(live, ref, 100, 100, 0, 0)).toBeLessThan(0.8);
+    expect(overlapScore(live, ref, 100, 100, IDENTITY, 50)).toBe(1);
+    expect(overlapScore(live, ref, 100, 100, IDENTITY)).toBeLessThan(0.8);
   });
 });
 

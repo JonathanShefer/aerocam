@@ -7,11 +7,14 @@ import { depthFactor, REFERENCE_HELP, REFERENCE_LABELS, wheelDiameterMm, type Re
 import type { RecordedTarget } from '../metrics/targetRecorder';
 import { TrainingController } from '../metrics/training';
 import { SessionRecorder, type SessionRecord } from '../metrics/session';
-import { deleteSession, listSessions, saveSession } from '../storage/sessions';
+import { deleteSession, downloadFile, listSessions, saveSession } from '../storage/sessions';
+import { buildBackup, MAX_BACKUP_BYTES, parseBackup, restoreBackup } from '../storage/backup';
+import { ensurePersistentStorage, type PersistState } from '../storage/persist';
 import { backToAuto, MASK_VIEWS, withTuning, zoneThresholds, type MaskView } from '../settings/settings';
 import type { PositionKind } from '../metrics/positionKind';
-import { deletePosition, listPositions, positionFromRecording, savePosition, type SavedPosition } from '../storage/positions';
+import { deletePosition, detectionDiffers, listPositions, positionFromRecording, savePosition, type SavedPosition } from '../storage/positions';
 import type { UV } from '../vision/roi';
+import { Icon } from './components/Icon';
 import { CameraProblemView } from './components/CameraProblemView';
 import { DemoControls } from './components/DemoControls';
 import { CameraStage, type StageStats } from './components/CameraStage';
@@ -40,10 +43,23 @@ const BACKGROUND_COUNTDOWN_S = 10;
 const RULER_COUNTDOWN_S = 5;
 /** Seconds to get into the aero position before the target is recorded. */
 const TARGET_COUNTDOWN_S = 5;
+/** A running session is saved this often, so closing the laptop mid-ride loses at most this much. */
+const SESSION_AUTOSAVE_MS = 30_000;
+/** Notices (saved, failed, restored) stay this long. */
+const NOTICE_MS = 7000;
+
+interface Notice {
+  text: string;
+  tone: 'good' | 'bad';
+}
+
+const errorText = (err: unknown) => (err instanceof Error ? err.message : String(err));
 
 function openMarkerPrintPage(sideCm: number): void {
   const url = URL.createObjectURL(new Blob([markerPrintPage(sideCm)], { type: 'text/html' }));
-  window.open(url, '_blank');
+  const page = window.open(url, '_blank');
+  // The page has no script of its own (the content security policy allows none): wire its button from here.
+  page?.addEventListener('load', () => page.document.getElementById('print')?.addEventListener('click', () => page.print()));
   window.setTimeout(() => URL.revokeObjectURL(url), 60_000);
 }
 
@@ -88,6 +104,16 @@ export function App() {
   const [historyOpen, setHistoryOpen] = useState(false);
   const [handDetector, setHandDetector] = useState<HandDetector | null>(null);
   const [handStatus, setHandStatus] = useState<SegmenterStatus>('loading');
+  const [persist, setPersist] = useState<PersistState | null>(null);
+  const [notice, setNotice] = useState<Notice | null>(null);
+  const sessionIdRef = useRef<string | null>(null);
+  /** Session writes run one after another, so a late autosave can never overwrite the final record. */
+  const sessionWrites = useRef<Promise<unknown>>(Promise.resolve());
+  const queueSessionWrite = useCallback((write: () => Promise<unknown>) => {
+    const next = sessionWrites.current.then(write, write);
+    sessionWrites.current = next.catch(() => undefined);
+    return next;
+  }, []);
   /** The running recording was started by the hand gesture: save it without a click. */
   const handsFreeRecording = useRef(false);
   const settingsRef = useRef(settings);
@@ -100,20 +126,37 @@ export function App() {
     document.documentElement.dataset.aeroTheme = settings.theme;
   }, [settings.theme]);
 
+  // Ask the browser to keep positions and sessions even when the disk runs low.
+  useEffect(() => void ensurePersistentStorage().then(setPersist), []);
+
+  useEffect(() => {
+    if (!notice) return;
+    const t = window.setTimeout(() => setNotice(null), NOTICE_MS);
+    return () => window.clearTimeout(t);
+  }, [notice]);
+  /** A failed save or load must be seen: data the rider thinks is kept may not be. */
+  const failed = useCallback(
+    (what: string) => (err: unknown) => {
+      console.error(`Could not ${what}`, err);
+      setNotice({ text: `Could not ${what}: ${errorText(err)}`, tone: 'bad' });
+    },
+    [],
+  );
+
   // Saved positions (IndexedDB, this browser only).
   const reloadPositions = useCallback(() => {
     return listPositions()
       .then(setPositions)
-      .catch((err: unknown) => console.error('Could not read saved positions', err))
+      .catch(failed('read the saved positions'))
       .finally(() => setPositionsLoaded(true));
-  }, []);
+  }, [failed]);
   useEffect(() => void reloadPositions(), [reloadPositions]);
 
   const reloadSessions = useCallback(() => {
     return listSessions()
       .then(setSessions)
-      .catch((err: unknown) => console.error('Could not read sessions', err));
-  }, []);
+      .catch(failed('read the session history'));
+  }, [failed]);
   useEffect(() => void reloadSessions(), [reloadSessions]);
 
   const activeTarget = positions.find((p) => p.id === settings.activeTargetId) ?? null;
@@ -128,7 +171,9 @@ export function App() {
   useEffect(() => {
     training.setReferences(
       positions.flatMap((p) =>
-        p.kind === 'aero' ? [] : [{ kind: p.kind, mask: p.mask, maskWidth: p.maskWidth, maskHeight: p.maskHeight, markerCenter: p.markerCenter }],
+        p.kind === 'aero'
+          ? []
+          : [{ kind: p.kind, mask: p.mask, maskWidth: p.maskWidth, maskHeight: p.maskHeight, markerCenter: p.markerCenter, metersPerPixel: p.metersPerPixel }],
       ),
     );
     // eslint-disable-next-line react-hooks/exhaustive-deps -- only when the set of saved references changes
@@ -206,7 +251,7 @@ export function App() {
 
   const storePosition = useCallback(
     (pending: PendingTarget, name: string, kind: PositionKind = 'aero') => {
-      const position = positionFromRecording(pending.rec, name, pending.snapshot, Date.now(), kind);
+      const position = positionFromRecording(pending.rec, name, pending.snapshot, Date.now(), kind, pending.detection);
       return savePosition(position)
         .then(reloadPositions)
         .then(() => {
@@ -228,22 +273,24 @@ export function App() {
   const onRecorded = useCallback(
     (rec: RecordedTarget, snapshot: Blob | null) => {
       if (beepsRef.current) doneBeep();
+      const { lightnessWeight, minColorDistance, sensitivity, usePersonMask } = settingsRef.current.segmentation;
+      const detection = { lightnessWeight, minColorDistance, sensitivity, usePersonMask };
       if (!handsFreeRecording.current) {
-        setPendingTarget({ rec, snapshot });
+        setPendingTarget({ rec, snapshot, detection });
         return;
       }
       // Hands-free: no click needed on the bike — save right away under the next default name.
       handsFreeRecording.current = false;
-      storePosition({ rec, snapshot }, nextNameRef.current)
+      storePosition({ rec, snapshot, detection }, nextNameRef.current)
         .then(() => window.setTimeout(savedBeep, 600))
-        .catch((err: unknown) => console.error('Could not save the position', err));
+        .catch(failed('save the position'));
     },
-    [storePosition],
+    [storePosition, failed],
   );
   const saveTarget = (name: string, kind: PositionKind) => {
     if (!pendingTarget) return;
     setPendingTarget(null);
-    storePosition(pendingTarget, name, kind).catch((err: unknown) => console.error('Could not save the position', err));
+    storePosition(pendingTarget, name, kind).catch(failed('save the position'));
   };
 
   const busyRef = useRef(false);
@@ -257,7 +304,7 @@ export function App() {
   const removePosition = (id: string) => {
     deletePosition(id)
       .then(reloadPositions)
-      .catch((err: unknown) => console.error('Could not delete the position', err));
+      .catch(failed('delete the position'));
   };
 
   // Load the MediaPipe person segmenter once (model and wasm are served locally).
@@ -488,18 +535,61 @@ export function App() {
     });
   }, [recorder, vision]);
   const startSession = () => {
+    sessionIdRef.current = `ses-${Date.now().toString(36)}`;
     recorder.start(performance.now(), Date.now(), activeTarget?.id ?? null, activeTarget?.name ?? null);
     training.resetHold();
     setSessionRunning(true);
   };
+  // Autosave: a closed lid, a crash or a reload mid-ride keeps all but the last half minute.
+  useEffect(() => {
+    if (!sessionRunning) return;
+    const timer = window.setInterval(() => {
+      const id = sessionIdRef.current;
+      const snap = id ? recorder.snapshot(performance.now(), id) : null;
+      if (snap) queueSessionWrite(() => saveSession(snap)).catch(failed('autosave the session'));
+    }, SESSION_AUTOSAVE_MS);
+    return () => window.clearInterval(timer);
+  }, [sessionRunning, recorder, failed, queueSessionWrite]);
   const stopSession = () => {
-    const record = recorder.stop(performance.now(), `ses-${Date.now().toString(36)}`);
+    const record = recorder.stop(performance.now(), sessionIdRef.current ?? `ses-${Date.now().toString(36)}`);
+    sessionIdRef.current = null;
     setSessionRunning(false);
     if (!record) return;
     setSummary(record);
-    saveSession(record)
+    queueSessionWrite(() => saveSession(record))
       .then(reloadSessions)
-      .catch((err: unknown) => console.error('Could not save the session', err));
+      .catch(failed('save the session'));
+  };
+
+  const backup = () => {
+    buildBackup(positions, sessions, settingsRef.current)
+      .then((text) => {
+        downloadFile(`aerocam-backup-${new Date().toISOString().slice(0, 10)}.json`, text, 'application/json');
+        setNotice({ text: `Backup saved: ${positions.length} positions, ${sessions.length} sessions.`, tone: 'good' });
+      })
+      .catch(failed('make the backup'));
+  };
+  const restore = (file: File) => {
+    if (file.size > MAX_BACKUP_BYTES) {
+      setNotice({ text: 'That file is too big to be an AeroCam backup.', tone: 'bad' });
+      return;
+    }
+    file
+      .text()
+      .then(async (text) => {
+        const contents = parseBackup(text);
+        if ('error' in contents) {
+          setNotice({ text: contents.error, tone: 'bad' });
+          return;
+        }
+        await restoreBackup(contents);
+        // Settings come along, but this computer's camera choice stays.
+        if (contents.settings) updateSettings({ ...contents.settings, cameraDeviceId: settingsRef.current.cameraDeviceId });
+        await Promise.all([reloadPositions(), reloadSessions()]);
+        const skipped = contents.skipped > 0 ? ` (${contents.skipped} damaged records left out)` : '';
+        setNotice({ text: `Restored ${contents.positions.length} positions and ${contents.sessions.length} sessions${skipped}.`, tone: 'good' });
+      })
+      .catch(failed('restore the backup'));
   };
   const backgroundReady = vision?.background.status === 'ready' && vision.tuning.phase !== 'checking-empty';
   useEffect(() => {
@@ -536,7 +626,7 @@ export function App() {
             aria-pressed={settingsOpen}
             onClick={() => setSettingsOpen((open) => !open)}
           >
-            ⚙ Settings
+            <Icon name="gear" /> Settings
           </button>
         </div>
       </header>
@@ -579,10 +669,22 @@ export function App() {
               onGesture={onGesture}
             />
           )}
-          {activeTarget && vision && <TrainingHud reading={vision.training} strip={vision.strip} targetName={activeTarget.name} metersPerPixel={vision.metersPerPixel} depth={depthFactor(cal.cameraToBarsCm, cal.bodyBehindBarsCm)} />}
+          {activeTarget && vision && (
+            <TrainingHud
+              reading={vision.training}
+              strip={vision.strip}
+              targetName={activeTarget.name}
+              metersPerPixel={vision.metersPerPixel}
+              depth={depthFactor(cal.cameraToBarsCm, cal.bodyBehindBarsCm)}
+              detectionChanged={activeTarget.detection ? detectionDiffers(activeTarget.detection, settings.segmentation) : false}
+            />
+          )}
           {gesture?.status === 'holding' && (
             <div className="countdown gesture-hold">
-              <span className="countdown-number">✋✋</span>
+              <span className="countdown-number countdown-icon">
+                <Icon name="hand" size={44} />
+                <Icon name="hand" size={44} className="flip" />
+              </span>
               <span>Hold your hands up… {Math.round(gesture.progress * 100)}%</span>
             </div>
           )}
@@ -645,6 +747,7 @@ export function App() {
               pending={pendingTarget}
               mirror={settings.mirror}
               defaultNames={defaultNames}
+              yellowLimit={settings.training.yellowAbovePct / 100}
               handsFree={settings.training.gestureStart && handStatus === 'ready'}
               onRecord={startTargetRecording}
               onCancelRecord={cancelTargetRecording}
@@ -697,9 +800,7 @@ export function App() {
             sessions={sessions}
             onOpen={setSummary}
             onDelete={(id) => {
-              deleteSession(id)
-                .then(reloadSessions)
-                .catch((err: unknown) => console.error('Could not delete the session', err));
+              deleteSession(id).then(reloadSessions).catch(failed('delete the session'));
             }}
             onClose={() => setHistoryOpen(false)}
           />
@@ -720,7 +821,21 @@ export function App() {
             onBackToAuto={returnToAuto}
             onPrintMarker={() => openMarkerPrintPage(settings.markerSizeCm)}
             onClose={() => setSettingsOpen(false)}
+            persist={persist}
+            positionCount={positions.length}
+            sessionCount={sessions.length}
+            onBackup={backup}
+            onRestore={restore}
           />
+        )}
+        {notice && (
+          <div className={`toast panel tone-${notice.tone}`} role={notice.tone === 'bad' ? 'alert' : 'status'}>
+            <Icon name={notice.tone === 'bad' ? 'warning' : 'check'} />
+            <span>{notice.text}</span>
+            <button className="btn btn-icon" onClick={() => setNotice(null)} aria-label="Dismiss">
+              <Icon name="close" />
+            </button>
+          </div>
         )}
       </main>
     </div>

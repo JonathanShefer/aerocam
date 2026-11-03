@@ -1,4 +1,5 @@
 import { useEffect, useRef, useState } from 'react';
+import { Icon } from './Icon';
 import { comparePositions, type SavedPosition } from '../../storage/positions';
 import { formatArea, useObjectUrl } from './TargetSection';
 
@@ -30,7 +31,7 @@ export function CompareView({ positions, mirror, onClose }: Props) {
         <header className="drawer-head">
           <h2>Compare positions</h2>
           <button className="btn" onClick={onClose} aria-label="Close" title="Close (Esc)">
-            ✕
+            <Icon name="close" />
           </button>
         </header>
 

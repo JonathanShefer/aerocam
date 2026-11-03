@@ -1,22 +1,29 @@
+import { alignByMarker, mapPoint, type Alignment } from '../vision/alignment';
 import type { Mask } from '../vision/maskOps';
-import { excessOverTarget, maskOutline, shiftMask } from '../vision/targetMask';
+import { excessOverTarget, maskOutline, warpMask } from '../vision/targetMask';
 import { measureShape } from '../vision/silhouetteShape';
 import { RollingMedian } from './smoothing';
 import { HoldTracker, MAX_STEP_MS, type HoldSummary, type StripCell } from './holdTracker';
 import { TargetRecorder, type FrameSample, type Point, type RecorderState, type RecordedTarget, type UpperBody } from './targetRecorder';
 import { KindTracker, MIN_KIND_MATCH, overlapScore, pickKind, POSITION_KINDS, RollingMax, type KindScores, type PositionKind } from './positionKind';
-import { classifyDelta, targetDelta, type TargetArea, type TargetDelta, type Zone, type ZoneThresholds } from './zones';
+import { targetDelta, ZoneClassifier, type TargetArea, type TargetDelta, type Zone, type ZoneThresholds } from './zones';
 
 /** Smoothed area this far below the target = rider out of frame → paused. */
 export const ABSENT_DELTA = -0.4;
 /** A break ends by itself after this long back in green. */
 export const BREAK_END_GREEN_MS = 2000;
+/** This long clearly more compact than the target (below −yellow limit) → suggest recording a new one. */
+export const NEW_BEST_MS = 30_000;
+/** A drop bigger than this is a mask losing a part (an arm into the background), not a better tuck. */
+export const NEW_BEST_MAX_DROP = 0.15;
 
 export interface TrainingTarget extends TargetArea {
   mask: Mask;
   maskWidth: number;
   maskHeight: number;
   markerCenter: Point | null;
+  /** Scale when recorded (m per camera px): lets a target from another session be scaled to this one. */
+  metersPerPixel: number | null;
   /** Upper-body reference (positions saved before it existed have none). */
   upper: UpperBody | null;
 }
@@ -31,6 +38,7 @@ export interface KindReference {
   maskWidth: number;
   maskHeight: number;
   markerCenter: Point | null;
+  metersPerPixel: number | null;
 }
 
 export interface KindOptions {
@@ -70,6 +78,8 @@ export interface TrainingReading {
   kind: PositionKind | null;
   /** Upper-body overlap (IoU) with the aero target and each saved base bar / climbing position. */
   kindScores: KindScores;
+  /** Clearly more compact than the target for NEW_BEST_MS: worth recording a new target. */
+  newBest: boolean;
 }
 
 /**
@@ -95,6 +105,7 @@ export class TrainingController {
     onBreak: false,
     kind: null,
     kindScores: {},
+    newBest: false,
   };
   private references: KindReference[] = [];
   private kindOptions: KindOptions = { detect: true, baseBarRed: false, minMatch: MIN_KIND_MATCH };
@@ -110,6 +121,9 @@ export class TrainingController {
   private readonly centerX: RollingMedian;
   private zoneBasis: ZoneBasis = 'upper';
   private lastSplit: number | null = null;
+  private readonly zones = new ZoneClassifier();
+  /** Time in a row clearly below the target, ms. */
+  private belowMs = 0;
 
   constructor(
     private thresholds: ZoneThresholds,
@@ -153,6 +167,8 @@ export class TrainingController {
     this.target = target;
     this.hold.reset();
     this.resetKinds();
+    this.zones.reset();
+    this.belowMs = 0;
     for (const m of [this.upperArea, this.headHeight, this.upperWidth, this.centerX]) m.reset();
     if (target) {
       this.targetOutline = new Uint8Array(target.mask.length);
@@ -173,6 +189,7 @@ export class TrainingController {
   /** Start or end a break: the clocks pause; it also ends by itself after 2 s back in green. */
   setBreak(on: boolean): void {
     this.onBreak = on;
+    this.zones.reset();
     this.breakGreenMs = 0;
   }
 
@@ -195,6 +212,8 @@ export class TrainingController {
   update(f: TrainingFrame): TrainingReading {
     this.recorder.add(f);
     const target = this.target;
+    const dt = this.lastT === null ? 0 : Math.min(MAX_STEP_MS, Math.max(0, f.t - this.lastT));
+    this.lastT = f.t;
     let delta: TargetDelta | null = null;
     let zone: Zone | null = null;
     let excessPx = 0;
@@ -203,20 +222,27 @@ export class TrainingController {
     let shape: TrainingReading['shape'] = null;
     let kind: PositionKind | null = null;
     let kindScores: KindScores = {};
+    let newBest = false;
     if (target) {
       delta = targetDelta(f.smoothedPx, f.metersPerPixel, f.cameraWidth, f.cameraHeight, target);
       // Presence is judged on the whole silhouette, whatever the zones use.
       wholeDelta = delta?.delta ?? null;
-      const upper = this.measureUpper(f, target);
+      // The camera may stand closer or farther than when the target was saved: map it by the marker.
+      const align = alignByMarker(target.markerCenter, f.markerCenter, target.metersPerPixel, f.metersPerPixel, 1);
+      const upper = this.measureUpper(f, target, align);
       if (upper && target.upper) {
         let sideRightPx: number | null = null;
         if (upper.centerXPx !== null && target.upper.centerXPx !== null) {
-          // Subtract how far the marker (the bike) moved in the image, so only the rider's shift counts.
-          const bike = target.markerCenter && f.markerCenter ? f.markerCenter.x - target.markerCenter.x : 0;
+          // Where the target's centre lands now (follows the bike via the marker), so only the rider's shift counts.
+          const expected = mapPoint(align, { x: target.upper.centerXPx, y: 0 }).x;
           // Camera faces the rider: image right (raw) is the rider's left.
-          sideRightPx = -(upper.centerXPx - target.upper.centerXPx - bike);
+          sideRightPx = -(upper.centerXPx - expected);
         }
-        shape = { upPx: upper.headPx - target.upper.headHeightPx, sideRightPx, widthPx: upper.widthPx - target.upper.widthPx };
+        shape = {
+          upPx: upper.headPx - align.scale * target.upper.headHeightPx,
+          sideRightPx,
+          widthPx: upper.widthPx - align.scale * target.upper.widthPx,
+        };
         if (this.zoneBasis === 'upper' && delta) {
           const upperTarget = { ...target, areaPx: target.upper.areaPx, areaM2: target.upper.areaM2 };
           const d = targetDelta(upper.areaPx, f.metersPerPixel, f.cameraWidth, f.cameraHeight, upperTarget);
@@ -226,18 +252,25 @@ export class TrainingController {
           }
         }
       }
-      const present = wholeDelta !== null && wholeDelta > ABSENT_DELTA;
+      // The smoothed area lags ~1.5 s when the rider leaves; the raw frame stops the clocks at once.
+      const raw = targetDelta(f.areaPx, f.metersPerPixel, f.cameraWidth, f.cameraHeight, target);
+      const present = wholeDelta !== null && wholeDelta > ABSENT_DELTA && raw !== null && raw.delta > ABSENT_DELTA;
       if (delta && present && !this.recorder.isRecording) {
-        zone = classifyDelta(delta.delta, this.thresholds);
+        zone = this.zones.classify(delta.delta, this.thresholds);
+        const better = delta.delta < -this.thresholds.yellowAbove && delta.delta > -NEW_BEST_MAX_DROP;
+        this.belowMs = better ? this.belowMs + dt : 0;
+        newBest = this.belowMs >= NEW_BEST_MS;
         kindScores = this.scoreKinds(f, target);
         kind = this.kindTracker.update(f.t, pickKind(kindScores, this.kindOptions.minMatch));
         if (kind === 'climb' || (kind === 'basebar' && !this.kindOptions.baseBarRed)) zone = null;
         else if (kind === 'basebar') zone = 'red';
+      } else {
+        // Paused (out of frame, recording): judge afresh on return, without the old zone's hysteresis.
+        this.zones.reset();
+        this.belowMs = 0;
       }
       excessPx = this.updateMasks(f, target);
     }
-    const dt = this.lastT === null ? 0 : Math.min(MAX_STEP_MS, Math.max(0, f.t - this.lastT));
-    this.lastT = f.t;
     if (this.onBreak) {
       this.breakGreenMs = zone === 'green' ? this.breakGreenMs + dt : 0;
       if (this.breakGreenMs >= BREAK_END_GREEN_MS) this.setBreak(false);
@@ -259,6 +292,7 @@ export class TrainingController {
       onBreak: this.onBreak,
       kind,
       kindScores,
+      newBest,
     };
     return this.last;
   }
@@ -290,8 +324,11 @@ export class TrainingController {
   private measureUpper(
     f: TrainingFrame,
     target: TrainingTarget,
+    align: Alignment,
   ): { areaPx: number; headPx: number; widthPx: number; centerXPx: number | null } | null {
-    const split = f.splitRow ?? target.upper?.splitRow ?? null;
+    // No marker this frame: the target's bars line, mapped to where it lands now.
+    const saved = target.upper ? align.scale * target.upper.splitRow + (align.dy * f.maskHeight) / f.cameraHeight : null;
+    const split = f.splitRow ?? saved;
     this.lastSplit = split;
     if (split === null) return null;
     const s = measureShape(f.silhouette, f.maskWidth, f.maskHeight, split);
@@ -312,10 +349,10 @@ export class TrainingController {
     const scores: KindScores = {};
     const maxRow = this.lastSplit ?? f.maskHeight;
     const toMask = f.maskWidth / f.cameraWidth;
-    const score = (r: { mask: Mask; maskWidth: number; maskHeight: number; markerCenter: Point | null }) => {
+    const score = (r: { mask: Mask; maskWidth: number; maskHeight: number; markerCenter: Point | null; metersPerPixel: number | null }) => {
       if (r.maskWidth !== f.maskWidth || r.maskHeight !== f.maskHeight) return null;
-      const { dx, dy } = markerShift(r.markerCenter, f.markerCenter, toMask);
-      return overlapScore(f.silhouette, r.mask, f.maskWidth, f.maskHeight, dx, dy, maxRow);
+      const align = alignByMarker(r.markerCenter, f.markerCenter, r.metersPerPixel, f.metersPerPixel, toMask);
+      return overlapScore(f.silhouette, r.mask, f.maskWidth, f.maskHeight, align, maxRow);
     };
     const aero = score(target);
     if (aero === null) return {};
@@ -341,14 +378,8 @@ export class TrainingController {
     const n = f.maskWidth * f.maskHeight;
     if (!this.why || this.why.length !== n) this.why = new Uint8Array(n);
     if (!this.outline || this.outline.length !== n) this.outline = new Uint8Array(n);
-    const { dx, dy } = markerShift(target.markerCenter, f.markerCenter, f.maskWidth / f.cameraWidth);
-    shiftMask(this.targetOutline, f.maskWidth, f.maskHeight, dx, dy, this.outline);
-    return excessOverTarget(f.silhouette, target.mask, f.maskWidth, f.maskHeight, dx, dy, this.why);
+    const align = alignByMarker(target.markerCenter, f.markerCenter, target.metersPerPixel, f.metersPerPixel, f.maskWidth / f.cameraWidth);
+    warpMask(this.targetOutline, f.maskWidth, f.maskHeight, align, this.outline);
+    return excessOverTarget(f.silhouette, target.mask, f.maskWidth, f.maskHeight, align, this.why);
   }
-}
-
-/** Shift (processing px) that moves the target onto the live frame, from the two marker centers. */
-export function markerShift(targetCenter: Point | null, liveCenter: Point | null, cameraToMask: number): { dx: number; dy: number } {
-  if (!targetCenter || !liveCenter) return { dx: 0, dy: 0 };
-  return { dx: (liveCenter.x - targetCenter.x) * cameraToMask, dy: (liveCenter.y - targetCenter.y) * cameraToMask };
 }

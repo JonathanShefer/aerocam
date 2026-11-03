@@ -32,6 +32,8 @@ export interface SessionRecord {
   /** Scale used (m per camera px) at the end, for later reference. */
   metersPerPixel: number | null;
   rows: SessionRow[];
+  /** Saved while still running (autosave); stays true if the app closed before Stop. */
+  inProgress?: boolean;
 }
 
 export interface SessionSample {
@@ -90,9 +92,22 @@ export class SessionRecorder {
     else this.rows.push(row);
   }
 
+  /** The session so far, for an autosave while it runs (rows copied; recording continues). */
+  snapshot(nowMs: number, id: string): SessionRecord | null {
+    if (this.startMs === null) return null;
+    return { ...this.record(nowMs, id), rows: [...this.rows], inProgress: true };
+  }
+
   stop(nowMs: number, id: string): SessionRecord | null {
     if (this.startMs === null) return null;
-    const record: SessionRecord = {
+    const record = this.record(nowMs, id);
+    this.startMs = null;
+    this.rows = [];
+    return record;
+  }
+
+  private record(nowMs: number, id: string): SessionRecord {
+    return {
       id,
       startedAt: this.startedAt,
       durationS: Math.round(this.elapsedS(nowMs)),
@@ -101,9 +116,6 @@ export class SessionRecorder {
       metersPerPixel: this.lastScale,
       rows: this.rows,
     };
-    this.startMs = null;
-    this.rows = [];
-    return record;
   }
 }
 
@@ -241,7 +253,7 @@ export function analyzeSession(rows: readonly SessionRow[]): SessionAnalysis {
 /** CSV with a header row; empty cells for missing values. */
 export function sessionToCsv(s: SessionRecord): string {
   const cell = (v: number | string | null) => (v === null ? '' : String(v));
-  const lines = ['t_s,area_px,area_m2,delta_pct,zone,up_px,side_right_px,width_px'];
+  const lines = ['t_s,area_px,area_m2,delta_pct,zone,position,on_break,up_px,side_right_px,width_px'];
   for (const r of s.rows) {
     lines.push(
       [
@@ -250,6 +262,8 @@ export function sessionToCsv(s: SessionRecord): string {
         r.areaM2 === null ? null : r.areaM2.toFixed(4),
         r.delta === null ? null : (r.delta * 100).toFixed(2),
         r.zone ?? 'paused',
+        r.kind ?? null,
+        r.onBreak ? 1 : 0,
         r.upPx ?? null,
         r.sidePx ?? null,
         r.widthPx ?? null,

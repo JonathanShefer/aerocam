@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import type { RecordedTarget } from '../src/metrics/targetRecorder';
-import { comparePositions, parsePosition, positionFromRecording, type SavedPosition } from '../src/storage/positions';
+import { comparePositions, detectionDiffers, parsePosition, positionFromRecording, type SavedPosition } from '../src/storage/positions';
 
 const rec: RecordedTarget = {
   areaPx: 100_000,
@@ -14,6 +14,7 @@ const rec: RecordedTarget = {
   markerCenter: { x: 1, y: 2 },
   frames: 450,
   upper: { splitRow: 1, areaPx: 50_000, areaM2: 0.2, headHeightPx: 120, widthPx: 300, centerXPx: 640 },
+  steadiness: 0.008,
 };
 
 function pos(name: string, areaM2: number | null, areaPx: number, cameraWidth = 1280): SavedPosition {
@@ -60,5 +61,22 @@ describe('saved positions', () => {
     expect(rows.map((r) => r.position.name)).toEqual(['b', 'a']);
     expect(rows[1]!.deltaVsBest).toBeCloseTo(0.1, 10);
     expect(comparePositions([]).rows).toEqual([]);
+  });
+});
+
+describe('detection snapshot', () => {
+  const base = { lightnessWeight: 0.4, minColorDistance: 10, sensitivity: 3.5, usePersonMask: true };
+
+  it('flags settings far enough apart to move the silhouette edge', () => {
+    expect(detectionDiffers(base, { ...base, minColorDistance: 11 })).toBe(false);
+    expect(detectionDiffers(base, { ...base, lightnessWeight: 0.8 })).toBe(true);
+    expect(detectionDiffers(base, { ...base, minColorDistance: 14 })).toBe(true);
+    expect(detectionDiffers(base, { ...base, usePersonMask: false })).toBe(true);
+  });
+
+  it('is stored with the position and parsed back; junk becomes null', () => {
+    const p = positionFromRecording(rec, 'A', null, 1, 'aero', base);
+    expect(parsePosition(p)?.detection).toEqual(base);
+    expect(parsePosition({ ...p, detection: { lightnessWeight: 'x' } })?.detection).toBeNull();
   });
 });

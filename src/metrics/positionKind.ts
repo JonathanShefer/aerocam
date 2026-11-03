@@ -1,3 +1,4 @@
+import { sourceTable, type Alignment } from '../vision/alignment';
 import type { Mask } from '../vision/maskOps';
 
 /** Where the hands are: on the extensions (aero), on the base bar, or climbing (sitting up or standing). */
@@ -21,24 +22,24 @@ export const KIND_SWITCH_MS = 1000;
 export const KIND_SCORE_WINDOW_MS = 1500;
 
 /**
- * Overlap of the live silhouette with a reference silhouette shifted by (dx, dy), as intersection
- * over union, counted on rows [0, maxRow) only (the upper body; legs move every stroke).
+ * Overlap of the live silhouette with a reference silhouette mapped by `align`, as intersection
+ * over union, counted on live rows [0, maxRow) only (the upper body; legs move every stroke).
  * Both masks are at the same processing resolution. 0 when both are empty.
  */
-export function overlapScore(live: Mask, ref: Mask, width: number, height: number, dx: number, dy: number, maxRow = height): number {
-  const sx = Math.round(dx);
-  const sy = Math.round(dy);
+export function overlapScore(live: Mask, ref: Mask, width: number, height: number, align: Alignment, maxRow = height): number {
+  const cols = sourceTable(align.scale, align.dx, width);
+  const srcRows = sourceTable(align.scale, align.dy, height);
   const rows = Math.max(0, Math.min(height, Math.round(maxRow)));
   let inter = 0;
   let union = 0;
   for (let y = 0; y < rows; y++) {
-    const ry = y - sy;
-    const refRow = ry >= 0 && ry < height ? ry * width : -1;
+    const ry = srcRows[y]!;
+    const refRow = ry >= 0 ? ry * width : -1;
     const liveRow = y * width;
     for (let x = 0; x < width; x++) {
       const a = live[liveRow + x]! > 0;
-      const rx = x - sx;
-      const b = refRow >= 0 && rx >= 0 && rx < width && ref[refRow + rx]! > 0;
+      const rx = cols[x]!;
+      const b = refRow >= 0 && rx >= 0 && ref[refRow + rx]! > 0;
       if (a && b) inter++;
       if (a || b) union++;
     }
