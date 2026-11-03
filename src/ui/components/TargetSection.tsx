@@ -1,7 +1,9 @@
 import { useEffect, useState } from 'react';
 import type { RecordedTarget, RecorderState } from '../../metrics/targetRecorder';
 import { TARGET_RECORD_MS } from '../../metrics/targetRecorder';
+import { KIND_LABELS, POSITION_KINDS, type PositionKind } from '../../metrics/positionKind';
 import type { SavedPosition } from '../../storage/positions';
+import { CELL_CSS } from '../zoneColor';
 
 const pxFormat = new Intl.NumberFormat('en-US', { maximumFractionDigits: 0 });
 
@@ -38,16 +40,18 @@ interface Props {
   mirror: boolean;
   /** Hands-free start (10 fingers) is on. */
   handsFree: boolean;
-  /** Next default name, e.g. "Aero 3". */
-  defaultName: string;
+  /** Next default name per kind, e.g. "Aero 3", "Base bar". */
+  defaultNames: Record<PositionKind, string>;
   onRecord: () => void;
   onCancelRecord: () => void;
-  onSave: (name: string) => void;
+  onSave: (name: string, kind: PositionKind) => void;
   onDiscard: () => void;
   onSelect: (id: string | null) => void;
   onDelete: (id: string) => void;
   onCompare: () => void;
   onResetHold: () => void;
+  onBreak: boolean;
+  onToggleBreak: () => void;
 }
 
 /** Main panel: record the best aero position, pick the active target. */
@@ -56,14 +60,14 @@ export function TargetSection(props: Props) {
 
   let body;
   if (pending) {
-    body = <SaveForm pending={pending} defaultName={props.defaultName} onSave={props.onSave} onDiscard={props.onDiscard} />;
+    body = <SaveForm pending={pending} defaultNames={props.defaultNames} onSave={props.onSave} onDiscard={props.onDiscard} />;
   } else if (countdown !== null || recorder.status === 'recording') {
     const seconds = recorder.status === 'recording' ? Math.floor((recorder.progress * TARGET_RECORD_MS) / 1000) : 0;
     body = (
       <>
         <p className="hint tone-warn">
           {countdown !== null
-            ? `Get into your best aero position… ${countdown}`
+            ? `Get into the position you want to record… ${countdown}`
             : `Recording — hold it, keep pedaling… ${seconds}/${TARGET_RECORD_MS / 1000} s`}
         </p>
         {recorder.status === 'recording' && (
@@ -100,7 +104,7 @@ export function TargetSection(props: Props) {
               position={p}
               active={p.id === activeId}
               mirror={props.mirror}
-              onSelect={() => props.onSelect(p.id === activeId ? null : p.id)}
+              onSelect={() => p.kind === 'aero' && props.onSelect(p.id === activeId ? null : p.id)}
               onDelete={() => props.onDelete(p.id)}
             />
           ))}
@@ -109,10 +113,26 @@ export function TargetSection(props: Props) {
       {positions.length === 0 && !pending && (
         <p className="hint">Get on the bike, get into your best aero position, then record it. The silhouette turns green while you hold it.</p>
       )}
+      {activeId !== null && !pending && !positions.some((p) => p.kind !== 'aero') && (
+        <p className="hint">
+          Tip: also record your base bar and climbing positions (pick the kind when saving). They are recognised while
+          you ride and not counted against your aero time.
+        </p>
+      )}
       <div className="seg-row">
-        {positions.length >= 2 && (
+        {positions.filter((p) => p.kind === 'aero').length >= 2 && (
           <button className="btn" onClick={props.onCompare}>
             Compare positions
+          </button>
+        )}
+        {activeId !== null && (
+          <button
+            className={`btn btn-toggle${props.onBreak ? ' on' : ''}`}
+            aria-pressed={props.onBreak}
+            onClick={props.onToggleBreak}
+            title="Out of position on purpose (drink, stand, base bar): the clocks pause. Ends by itself after 2 s back in green."
+          >
+            {props.onBreak ? 'End break' : 'Break'} <kbd>P</kbd>
           </button>
         )}
         {activeId !== null && (
@@ -127,30 +147,67 @@ export function TargetSection(props: Props) {
 
 function SaveForm({
   pending,
-  defaultName,
+  defaultNames,
   onSave,
   onDiscard,
 }: {
   pending: PendingTarget;
-  defaultName: string;
-  onSave: (name: string) => void;
+  defaultNames: Record<PositionKind, string>;
+  onSave: (name: string, kind: PositionKind) => void;
   onDiscard: () => void;
 }) {
-  const [name, setName] = useState(defaultName);
+  const [kind, setKind] = useState<PositionKind>('aero');
+  const [name, setName] = useState(defaultNames.aero);
+  // Follow the kind with the default name until the rider types their own.
+  const [typed, setTyped] = useState(false);
+  const pickKind = (k: PositionKind) => {
+    setKind(k);
+    if (!typed) setName(defaultNames[k]);
+  };
   return (
     <form
       className="save-form"
       onSubmit={(e) => {
         e.preventDefault();
-        onSave(name);
+        onSave(name, kind);
       }}
     >
       <p className="hint tone-good">
         ✓ Recorded {formatArea(pending.rec)}
         {pending.rec.areaM2 === null && ' (not calibrated — compared in pixels)'}
       </p>
+      <div className="seg-row" role="radiogroup" aria-label="Kind of position">
+        {POSITION_KINDS.map((k) => (
+          <button
+            key={k}
+            type="button"
+            role="radio"
+            aria-checked={kind === k}
+            className={`btn btn-toggle${kind === k ? ' on' : ''}`}
+            onClick={() => pickKind(k)}
+          >
+            {KIND_LABELS[k]}
+          </button>
+        ))}
+      </div>
+      <p className="hint">
+        {kind === 'aero'
+          ? 'Aero: becomes your target; the silhouette is judged against it.'
+          : kind === 'basebar'
+            ? 'Base bar: hands wide on the bars. Recognised while riding and counted apart.'
+            : 'Climbing: sitting up or standing. Recognised while riding and not counted.'}
+      </p>
       <div className="seg-row">
-        <input className="field" value={name} onChange={(e) => setName(e.target.value)} aria-label="Position name" autoFocus />
+        <input
+          className="field"
+          value={name}
+          onChange={(e) => {
+            setName(e.target.value);
+            setTyped(true);
+          }}
+          aria-label="Position name"
+          autoFocus
+        />
         <button className="btn btn-primary" type="submit">
           Save
         </button>
@@ -189,9 +246,15 @@ function PositionRow({ position, active, mirror, onSelect, onDelete }: RowProps)
       </li>
     );
   }
+  const aero = position.kind === 'aero';
   return (
     <li className={`position${active ? ' active' : ''}`}>
-      <button className="position-main" onClick={onSelect} aria-pressed={active} title={active ? 'Active target — click to clear' : 'Use as target'}>
+      <button
+        className="position-main"
+        onClick={onSelect}
+        aria-pressed={aero ? active : undefined}
+        title={!aero ? `${KIND_LABELS[position.kind]}: recognised while riding` : active ? 'Active target — click to clear' : 'Use as target'}
+      >
         {url ? <img className={`thumb${mirror ? ' mirrored' : ''}`} src={url} alt="" /> : <span className="thumb" />}
         <span className="position-text">
           <span className="position-name">{position.name}</span>
@@ -200,6 +263,11 @@ function PositionRow({ position, active, mirror, onSelect, onDelete }: RowProps)
           </span>
         </span>
         {active && <span className="position-badge">Target</span>}
+        {position.kind !== 'aero' && (
+          <span className="kind-badge" style={{ color: CELL_CSS[position.kind] }}>
+            {KIND_LABELS[position.kind]}
+          </span>
+        )}
       </button>
       <button className="btn btn-icon" onClick={() => setConfirming(true)} aria-label={`Delete ${position.name}`} title="Delete">
         ✕

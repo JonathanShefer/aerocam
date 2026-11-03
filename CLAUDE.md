@@ -412,3 +412,34 @@ panel warns above 2%. Optional: keep clicked parts between sessions (camera on a
 still checks), camera-to-bars + head-behind-bars → `depthFactor` applied to Head / Sideways / Width cm.
 Demo: base bar 26.7 cm clicked → marker −0.2%, bar +0.1%.
 
+
+## 7h. In position, breaks, upper-body limits (2026-11-02)
+
+- **In position** = (green + yellow) / counted time, the headline number the user asked for: big card at the
+  top right of the HUD with the zone split bar; first row of the session summary; column in history.
+- **Break** (key P, PageDown from a presentation clicker, or the Break button under the targets): out of
+  position on purpose (drink, stand, base bar). Clocks pause, no cues; ends by itself after 2 s back in green
+  (`BREAK_END_GREEN_MS`). Session rows carry `onBreak`; the summary shows count + total. Detecting the base bar
+  automatically waits for phase 6 (pose: wrists wide = base bar).
+- Zone limits default **4 / 10 %** (upper body, ≈ 2× the whole-silhouette 2 / 5). Saved settings that still
+  held the untouched old 2 / 5 are upgraded once (`LIMITS_VERSION`). The demo rider exaggerates: head +2.9 cm
+  = +10.9 % upper there; a real rider's head lift is a much smaller share — retune on the bike.
+
+## 7i. Position kinds: aero / base bar / climbing (2026-11-02)
+
+The user wants riding split by where the hands are, so climbing or the base bar never count against the tuck.
+- Each saved position has a `kind` ('aero' | 'basebar' | 'climb'; older records = aero), picked when saving.
+  Only aero positions can be the target; base bar / climbing ones are references for recognition.
+- `metrics/positionKind.ts` (pure, tested): `overlapScore` = IoU of the upper body (rows above the bars line)
+  vs each reference aligned by the marker; per kind the best score over 1.5 s (`RollingMax`, a pedal stroke, so
+  rocking out of the saddle still matches); `pickKind`: another kind wins only at ≥ 85 % match
+  (`training.kindMatchPct`, tunable) and ≥ 3 % above the aero target; `KindTracker` switches after 1 s → a
+  change shows in ≈ 2.5 s. Demo: same pose 96–100 %, sitting up on the pads vs base bar 78 % (stays aero/red).
+- Controller: kind 'climb' → not counted; 'basebar' → counted apart, or red if `training.baseBarRed`.
+  Hold tracker keeps `kindMs`; strip / fill / session band use blue (base bar) and violet (climbing).
+  In position and zones only cover aero time. Sessions log `kind`; summary: perfect aero (green share of aero
+  time) and the aero / base bar / climbing split.
+- Settings → Training: Recognise base bar and climbing, Base bar counts as red, Recognise at match ≥ %, plus a
+  live "Match now" readout for tuning on the bike. Demo rider poses Base bar and Climb (standing, rocking).
+- Pose (phase 6) can later sharpen this (wrists wide = base bar) without changing the UI.
+- Layout fix: at ≤ 900 px the video area had no height and vanished; now 16:9 in the column layout.

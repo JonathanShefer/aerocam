@@ -58,7 +58,22 @@ export interface TrainingSettings {
   countdownBeeps: boolean;
   /** Judge zones on the upper body (above the bars; legs ignored) or the whole silhouette. */
   zoneBasis: 'upper' | 'whole';
+  /** Recognise base bar / climbing from saved positions of those kinds. */
+  detectPositions: boolean;
+  /** Base bar counts as red (out of position); off = counted apart, like climbing. */
+  baseBarRed: boolean;
+  /** Upper-body match (%) a saved base bar / climbing position needs to be recognised. */
+  kindMatchPct: number;
+  /** Which defaults the zone limits were saved under (see LIMITS_VERSION); not shown in the UI. */
+  limitsVersion: number;
 }
+
+/**
+ * 2: limits doubled for the upper body (the same head lift is about twice the % of the smaller
+ * upper-body area). Limits saved under version 1 that were never moved from 2 / 5 are upgraded.
+ */
+export const LIMITS_VERSION = 2;
+const V1_LIMITS = { yellowAbovePct: 2, redAbovePct: 5 } as const;
 
 export interface PhysicsSettings {
   /** CdA of the target position, m² (ideally from a field test). */
@@ -205,8 +220,8 @@ export const DEFAULT_SEGMENTATION: Readonly<SegmentationSettings> = Object.freez
 });
 
 export const DEFAULT_TRAINING: Readonly<TrainingSettings> = Object.freeze({
-  yellowAbovePct: 2,
-  redAbovePct: 5,
+  yellowAbovePct: 4,
+  redAbovePct: 10,
   fillOpacity: 0.6,
   showWhy: true,
   showTargetOutline: true,
@@ -216,6 +231,10 @@ export const DEFAULT_TRAINING: Readonly<TrainingSettings> = Object.freeze({
   gestureStart: true,
   countdownBeeps: true,
   zoneBasis: 'upper',
+  detectPositions: true,
+  baseBarRed: false,
+  kindMatchPct: 85,
+  limitsVersion: LIMITS_VERSION,
 });
 
 export const DEFAULT_SETTINGS: Readonly<Settings> = Object.freeze({
@@ -257,6 +276,7 @@ export const TRAINING_RANGES = {
   redAbovePct: { min: 1, max: 20, step: 0.5 },
   fillOpacity: { min: 0.2, max: 0.9, step: 0.05 },
   cueAfterSeconds: { min: 1, max: 30, step: 1 },
+  kindMatchPct: { min: 70, max: 98, step: 1 },
 } as const;
 
 export const SETTINGS_STORAGE_KEY = 'aerocam.settings.v1';
@@ -304,16 +324,25 @@ function parseSegmentation(value: unknown): SegmentationSettings {
 function parseTraining(value: unknown): TrainingSettings {
   const t: TrainingSettings = { ...DEFAULT_TRAINING };
   if (!isRecord(value)) return t;
-  for (const key of ['yellowAbovePct', 'redAbovePct', 'fillOpacity', 'cueAfterSeconds'] as const) {
+  for (const key of ['yellowAbovePct', 'redAbovePct', 'fillOpacity', 'cueAfterSeconds', 'kindMatchPct'] as const) {
     const v = value[key];
     const { min, max } = TRAINING_RANGES[key];
     if (typeof v === 'number' && Number.isFinite(v) && v >= min && v <= max) t[key] = v;
   }
-  for (const key of ['showWhy', 'showTargetOutline', 'cueSound', 'cueVoice', 'gestureStart', 'countdownBeeps'] as const) {
+  for (const key of ['showWhy', 'showTargetOutline', 'cueSound', 'cueVoice', 'gestureStart', 'countdownBeeps', 'detectPositions', 'baseBarRed'] as const) {
     const v = value[key];
     if (typeof v === 'boolean') t[key] = v;
   }
   if (value['zoneBasis'] === 'upper' || value['zoneBasis'] === 'whole') t.zoneBasis = value['zoneBasis'];
+  const untouchedV1 =
+    value['limitsVersion'] === undefined &&
+    t.yellowAbovePct === V1_LIMITS.yellowAbovePct &&
+    t.redAbovePct === V1_LIMITS.redAbovePct;
+  if (untouchedV1) {
+    t.yellowAbovePct = DEFAULT_TRAINING.yellowAbovePct;
+    t.redAbovePct = DEFAULT_TRAINING.redAbovePct;
+  }
+  t.limitsVersion = LIMITS_VERSION;
   // Red must start above yellow.
   if (t.redAbovePct <= t.yellowAbovePct) {
     t.yellowAbovePct = DEFAULT_TRAINING.yellowAbovePct;

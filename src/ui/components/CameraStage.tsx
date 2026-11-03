@@ -17,7 +17,7 @@ import { isUsableRoi, pointerToVideoUV, rectFromPoints, roiToPixels, type Normal
 import { computeFramingGuide } from '../guides/framingGuide';
 import { drawFramingGuide } from '../guides/drawFramingGuide';
 import { paintMasks, rgba } from '../maskPainter';
-import { FillColor } from '../zoneColor';
+import { FillColor, liveCell } from '../zoneColor';
 import { drawCalibrationOverlay } from '../calibrationOverlay';
 
 export interface VisionStats {
@@ -259,7 +259,7 @@ export function CameraStage(props: Props) {
         const shownRoi = p.draftRoi ? roiToPixels(p.draftRoi, frame.width, frame.height) : frame.roi;
         let fill: number | null = null;
         if (training.hasTarget()) {
-          const [r, g, b] = fillColor.step(reading.zone);
+          const [r, g, b] = fillColor.step(liveCell(reading));
           fill = rgba(Math.round(r), Math.round(g), Math.round(b), Math.round(p.fillOpacity * 255));
         }
         paintMasks(frame, p.showMask ? p.maskView : 'roi-only', shownRoi, pixels!, {

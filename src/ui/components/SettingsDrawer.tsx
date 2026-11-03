@@ -17,6 +17,7 @@ import {
   type TrainingSettings,
 } from '../../settings/settings';
 import type { StageStats } from './CameraStage';
+import { KIND_LABELS } from '../../metrics/positionKind';
 import { REFERENCE_HELP, wheelDiameterMm } from '../../calibration/combine';
 
 export type SegmenterStatus = 'loading' | 'ready' | 'failed';
@@ -148,7 +149,10 @@ export function SettingsDrawer(props: Props) {
       </Section>
 
       <Section title="Training">
-        <p className="hint">Green up to +{tr.yellowAbovePct}% vs the target, yellow up to +{tr.redAbovePct}%, red above.</p>
+        <p className="hint">
+          Green up to +{tr.yellowAbovePct}% vs the target, yellow up to +{tr.redAbovePct}%, red above. Suggested: 4 / 10 on the
+          upper body, 2 / 5 on the whole silhouette.
+        </p>
         <Slider
           label="Yellow above (%)"
           value={tr.yellowAbovePct}
@@ -174,6 +178,37 @@ export function SettingsDrawer(props: Props) {
             <option value="whole">Whole silhouette</option>
           </select>
         </label>
+        <Check
+          label="Recognise base bar and climbing"
+          checked={tr.detectPositions}
+          onChange={(v) => setTraining({ detectPositions: v })}
+        />
+        <Check
+          label="Base bar counts as out of position (red)"
+          checked={tr.baseBarRed}
+          onChange={(v) => setTraining({ baseBarRed: v })}
+        />
+        <Slider
+          label="Recognise at match ≥ (%)"
+          value={tr.kindMatchPct}
+          range={TRAINING_RANGES.kindMatchPct}
+          onChange={(v) => setTraining({ kindMatchPct: v })}
+        />
+        <p className="hint">
+          Record a base bar and a climbing position (pick the kind when saving). While riding, the upper body is matched
+          against them; climbing is never counted, the base bar is counted apart unless set to red. Raise the match % if
+          a slip in aero is taken for the base bar; lower it if the base bar is missed.
+          {vision?.training.kindScores.aero !== undefined && (
+            <>
+              {' '}
+              Match now:{' '}
+              {(['aero', 'basebar', 'climb'] as const)
+                .filter((k) => vision.training.kindScores[k] !== undefined)
+                .map((k) => `${KIND_LABELS[k]} ${Math.round((vision.training.kindScores[k] ?? 0) * 100)}%`)
+                .join(' · ')}
+            </>
+          )}
+        </p>
         <Slider label="Fill opacity" value={tr.fillOpacity} range={TRAINING_RANGES.fillOpacity} onChange={(v) => setTraining({ fillOpacity: v })} />
         <Check label="Show why (red where you stick out)" checked={tr.showWhy} onChange={(v) => setTraining({ showWhy: v })} />
         <Check label="Target outline" checked={tr.showTargetOutline} onChange={(v) => setTraining({ showTargetOutline: v })} />
@@ -403,7 +438,7 @@ export function SettingsDrawer(props: Props) {
         </ul>
         <p className="keys">
           <kbd>F</kbd> full screen <kbd>G</kbd> guides <kbd>M</kbd> mirror <kbd>B</kbd> background <kbd>R</kbd> area{' '}
-          <kbd>V</kbd> mask view <kbd>T</kbd> record target{' '}
+          <kbd>V</kbd> mask view <kbd>T</kbd> record target <kbd>P</kbd> break (or a clicker&apos;s next){' '}
           <kbd>Esc</kbd> close
         </p>
       </Section>

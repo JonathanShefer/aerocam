@@ -1,3 +1,4 @@
+import type { PositionKind } from './positionKind';
 import type { Zone } from './zones';
 
 /** One row per second of a session. Measurements only — never video or images. */
@@ -10,8 +11,12 @@ export interface SessionRow {
   areaM2: number | null;
   /** Change vs the target (0.03 = +3%), null without a target. */
   delta: number | null;
-  /** null = paused (out of frame, recording a target, no target). */
+  /** null = paused (out of frame, recording a target, no target, break). */
   zone: Zone | null;
+  /** A break taken on purpose (drinking, standing, base bar); absent in older sessions. */
+  onBreak?: boolean;
+  /** Recognised position (absent in older sessions: aero whenever there is a zone). */
+  kind?: PositionKind | null;
   /** Movement vs the target, camera px (convert with the record's scale): head up, sideways (+ = rider's right), width. */
   upPx?: number | null;
   sidePx?: number | null;
@@ -34,6 +39,8 @@ export interface SessionSample {
   metersPerPixel: number | null;
   delta: number | null;
   zone: Zone | null;
+  onBreak?: boolean;
+  kind?: PositionKind | null;
   shape?: { upPx: number; sideRightPx: number | null; widthPx: number } | null;
 }
 
@@ -72,6 +79,8 @@ export class SessionRecorder {
       areaM2: s.metersPerPixel !== null ? s.areaPx * s.metersPerPixel * s.metersPerPixel : null,
       delta: s.delta,
       zone: s.zone,
+      onBreak: s.onBreak === true,
+      kind: s.kind ?? null,
       upPx: s.shape ? Math.round(s.shape.upPx * 10) / 10 : null,
       sidePx: s.shape?.sideRightPx == null ? null : Math.round(s.shape.sideRightPx * 10) / 10,
       widthPx: s.shape ? Math.round(s.shape.widthPx * 10) / 10 : null,
@@ -107,6 +116,13 @@ export interface SessionAnalysis {
   red: number;
   /** Not red (green + yellow): the share of time in position. */
   inPosition: number;
+  /** Breaks taken on purpose: how many and how long in all (not counted anywhere else). */
+  breaks: number;
+  breakS: number;
+  /** Seconds on the extensions, the base bar and climbing. */
+  kindS: Record<PositionKind, number>;
+  /** Share of the aero time in green: the perfect tuck. */
+  perfectAero: number;
   /** Mean delta over active rows. */
   meanDelta: number | null;
   longestGreenS: number;
@@ -145,6 +161,12 @@ export function slope(xs: readonly number[], ys: readonly number[]): number | nu
     den += (xs[i]! - mx) ** 2;
   }
   return den > 0 ? num / den : null;
+}
+
+/** Position of a row; older rows without one were aero whenever they had a zone. */
+function kindOf(r: SessionRow): PositionKind | null {
+  if (r.kind !== undefined) return r.kind;
+  return r.zone !== null ? 'aero' : null;
 }
 
 /** How well the tuck was held: zones, streaks, slips, recovery and fatigue drift. */
@@ -192,6 +214,17 @@ export function analyzeSession(rows: readonly SessionRow[]): SessionAnalysis {
     yellow: n ? count('yellow') / n : 0,
     red: n ? count('red') / n : 0,
     inPosition: n ? (count('green') + count('yellow')) / n : 0,
+    breaks: rows.filter((r, i) => r.onBreak === true && rows[i - 1]?.onBreak !== true).length,
+    breakS: rows.filter((r) => r.onBreak === true).length,
+    kindS: {
+      aero: rows.filter((r) => kindOf(r) === 'aero').length,
+      basebar: rows.filter((r) => kindOf(r) === 'basebar').length,
+      climb: rows.filter((r) => kindOf(r) === 'climb').length,
+    },
+    perfectAero: (() => {
+      const aero = rows.filter((r) => kindOf(r) === 'aero');
+      return aero.length ? aero.filter((r) => r.zone === 'green').length / aero.length : 0;
+    })(),
     meanDelta: mean(ds),
     longestGreenS: longest,
     firstSlipS: firstSlip,

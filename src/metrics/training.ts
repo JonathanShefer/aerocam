@@ -2,12 +2,15 @@ import type { Mask } from '../vision/maskOps';
 import { excessOverTarget, maskOutline, shiftMask } from '../vision/targetMask';
 import { measureShape } from '../vision/silhouetteShape';
 import { RollingMedian } from './smoothing';
-import { HoldTracker, type HoldSummary, type StripCell } from './holdTracker';
+import { HoldTracker, MAX_STEP_MS, type HoldSummary, type StripCell } from './holdTracker';
 import { TargetRecorder, type FrameSample, type Point, type RecorderState, type RecordedTarget, type UpperBody } from './targetRecorder';
+import { KindTracker, MIN_KIND_MATCH, overlapScore, pickKind, POSITION_KINDS, RollingMax, type KindScores, type PositionKind } from './positionKind';
 import { classifyDelta, targetDelta, type TargetArea, type TargetDelta, type Zone, type ZoneThresholds } from './zones';
 
 /** Smoothed area this far below the target = rider out of frame → paused. */
 export const ABSENT_DELTA = -0.4;
+/** A break ends by itself after this long back in green. */
+export const BREAK_END_GREEN_MS = 2000;
 
 export interface TrainingTarget extends TargetArea {
   mask: Mask;
@@ -20,6 +23,24 @@ export interface TrainingTarget extends TargetArea {
 
 /** What the zones are judged on. */
 export type ZoneBasis = 'upper' | 'whole';
+
+/** A saved base bar or climbing position, used only to recognise that position. */
+export interface KindReference {
+  kind: Exclude<PositionKind, 'aero'>;
+  mask: Mask;
+  maskWidth: number;
+  maskHeight: number;
+  markerCenter: Point | null;
+}
+
+export interface KindOptions {
+  /** Recognise base bar / climbing from the saved positions. */
+  detect: boolean;
+  /** Base bar counts as red (out of position) instead of being counted apart. */
+  baseBarRed: boolean;
+  /** Overlap a saved base bar / climbing position needs to be recognised (0..1). */
+  minMatch: number;
+}
 
 export interface TrainingFrame extends FrameSample {
   /** Rolling median of areaPx: zones are judged on this, never on the raw value. */
@@ -43,6 +64,12 @@ export interface TrainingReading {
   shape: { upPx: number; sideRightPx: number | null; widthPx: number } | null;
   /** Change of the whole silhouette vs the target: what CdA scales with (Cd assumed constant). */
   wholeDelta: number | null;
+  /** Out of position on purpose (drinking, standing, base bar): not counted, zone is null. */
+  onBreak: boolean;
+  /** Recognised position; null while paused (no target, out of frame, recording, break). */
+  kind: PositionKind | null;
+  /** Upper-body overlap (IoU) with the aero target and each saved base bar / climbing position. */
+  kindScores: KindScores;
 }
 
 /**
@@ -65,7 +92,18 @@ export class TrainingController {
     basis: 'whole',
     shape: null,
     wholeDelta: null,
+    onBreak: false,
+    kind: null,
+    kindScores: {},
   };
+  private references: KindReference[] = [];
+  private kindOptions: KindOptions = { detect: true, baseBarRed: false, minMatch: MIN_KIND_MATCH };
+  private readonly kindTracker = new KindTracker();
+  private readonly kindPeaks = Object.fromEntries(POSITION_KINDS.map((k) => [k, new RollingMax()])) as Record<PositionKind, RollingMax>;
+  private onBreak = false;
+  /** Time back in green during a break, ms; the break ends at BREAK_END_GREEN_MS. */
+  private breakGreenMs = 0;
+  private lastT: number | null = null;
   private readonly upperArea: RollingMedian;
   private readonly headHeight: RollingMedian;
   private readonly upperWidth: RollingMedian;
@@ -95,10 +133,26 @@ export class TrainingController {
     this.thresholds = t;
   }
 
+  /** Saved base bar / climbing positions to recognise. */
+  setReferences(refs: readonly KindReference[]): void {
+    this.references = [...refs];
+    this.resetKinds();
+  }
+
+  private resetKinds(): void {
+    this.kindTracker.reset();
+    for (const k of POSITION_KINDS) this.kindPeaks[k].reset();
+  }
+
+  setKindOptions(o: KindOptions): void {
+    this.kindOptions = { ...o };
+  }
+
   /** New active target: the hold clocks start over. */
   setTarget(target: TrainingTarget | null): void {
     this.target = target;
     this.hold.reset();
+    this.resetKinds();
     for (const m of [this.upperArea, this.headHeight, this.upperWidth, this.centerX]) m.reset();
     if (target) {
       this.targetOutline = new Uint8Array(target.mask.length);
@@ -114,6 +168,16 @@ export class TrainingController {
 
   resetHold(): void {
     this.hold.reset();
+  }
+
+  /** Start or end a break: the clocks pause; it also ends by itself after 2 s back in green. */
+  setBreak(on: boolean): void {
+    this.onBreak = on;
+    this.breakGreenMs = 0;
+  }
+
+  get isOnBreak(): boolean {
+    return this.onBreak;
   }
 
   startRecording(): void {
@@ -137,6 +201,8 @@ export class TrainingController {
     let basis: ZoneBasis = 'whole';
     let wholeDelta: number | null = null;
     let shape: TrainingReading['shape'] = null;
+    let kind: PositionKind | null = null;
+    let kindScores: KindScores = {};
     if (target) {
       delta = targetDelta(f.smoothedPx, f.metersPerPixel, f.cameraWidth, f.cameraHeight, target);
       // Presence is judged on the whole silhouette, whatever the zones use.
@@ -161,11 +227,39 @@ export class TrainingController {
         }
       }
       const present = wholeDelta !== null && wholeDelta > ABSENT_DELTA;
-      if (delta && present && !this.recorder.isRecording) zone = classifyDelta(delta.delta, this.thresholds);
+      if (delta && present && !this.recorder.isRecording) {
+        zone = classifyDelta(delta.delta, this.thresholds);
+        kindScores = this.scoreKinds(f, target);
+        kind = this.kindTracker.update(f.t, pickKind(kindScores, this.kindOptions.minMatch));
+        if (kind === 'climb' || (kind === 'basebar' && !this.kindOptions.baseBarRed)) zone = null;
+        else if (kind === 'basebar') zone = 'red';
+      }
       excessPx = this.updateMasks(f, target);
     }
-    this.hold.add(f.t, zone);
-    this.last = { delta, zone, hold: this.hold.summary(), recorder: this.recorder.state(), excessPx, basis, shape, wholeDelta };
+    const dt = this.lastT === null ? 0 : Math.min(MAX_STEP_MS, Math.max(0, f.t - this.lastT));
+    this.lastT = f.t;
+    if (this.onBreak) {
+      this.breakGreenMs = zone === 'green' ? this.breakGreenMs + dt : 0;
+      if (this.breakGreenMs >= BREAK_END_GREEN_MS) this.setBreak(false);
+      else {
+        zone = null;
+        kind = null;
+      }
+    }
+    this.hold.add(f.t, zone, kind);
+    this.last = {
+      delta,
+      zone,
+      hold: this.hold.summary(),
+      recorder: this.recorder.state(),
+      excessPx,
+      basis,
+      shape,
+      wholeDelta,
+      onBreak: this.onBreak,
+      kind,
+      kindScores,
+    };
     return this.last;
   }
 
@@ -210,6 +304,32 @@ export class TrainingController {
       widthPx: this.upperWidth.add(f.t, s.upperWidthPx * sx),
       centerXPx: s.centerX === null ? null : this.centerX.add(f.t, s.centerX * sx),
     };
+  }
+
+  /** Upper-body overlap with the aero target and the saved base bar / climbing positions, each aligned by the marker. */
+  private scoreKinds(f: TrainingFrame, target: TrainingTarget): KindScores {
+    if (!this.kindOptions.detect || this.references.length === 0) return {};
+    const scores: KindScores = {};
+    const maxRow = this.lastSplit ?? f.maskHeight;
+    const toMask = f.maskWidth / f.cameraWidth;
+    const score = (r: { mask: Mask; maskWidth: number; maskHeight: number; markerCenter: Point | null }) => {
+      if (r.maskWidth !== f.maskWidth || r.maskHeight !== f.maskHeight) return null;
+      const { dx, dy } = markerShift(r.markerCenter, f.markerCenter, toMask);
+      return overlapScore(f.silhouette, r.mask, f.maskWidth, f.maskHeight, dx, dy, maxRow);
+    };
+    const aero = score(target);
+    if (aero === null) return {};
+    scores.aero = aero;
+    for (const ref of this.references) {
+      const s = score(ref);
+      if (s !== null) scores[ref.kind] = Math.max(scores[ref.kind] ?? 0, s);
+    }
+    // Best match over the last pedal stroke per kind.
+    for (const k of POSITION_KINDS) {
+      const s = scores[k];
+      if (s !== undefined) scores[k] = this.kindPeaks[k].add(f.t, s);
+    }
+    return scores;
   }
 
   private updateMasks(f: TrainingFrame, target: TrainingTarget): number {

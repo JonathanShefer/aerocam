@@ -62,6 +62,19 @@ describe('HoldTracker', () => {
     expect(s.inPositionShare).toBeCloseTo(0.9, 10);
   });
 
+  it('splits time by position and colours base bar cells apart', () => {
+    const h = new HoldTracker();
+    h.add(0, 'green');
+    let t = 0;
+    for (let i = 0; i < 20; i++) h.add((t += 100), 'green');
+    for (let i = 0; i < 30; i++) h.add((t += 100), null, 'basebar');
+    for (let i = 0; i < 10; i++) h.add((t += 100), null, 'climb');
+    const s = h.summary();
+    expect(s.kindMs).toEqual({ aero: 2000, basebar: 3000, climb: 1000 });
+    expect(s.activeMs).toBe(2000);
+    expect(h.stripCells()).toEqual(['green', 'green', 'basebar', 'basebar', 'basebar', 'climb']);
+  });
+
   it('reports no in-position share before anything is counted', () => {
     const h = new HoldTracker();
     h.add(0, null);
@@ -262,6 +275,113 @@ describe('TrainingController', () => {
     c.startRecording();
     expect(c.update(frame(0, 100_000)).zone).toBeNull();
     expect(c.reading().recorder.status).toBe('recording');
+  });
+
+  it('pauses the clocks on a break and ends it after 2 s back in green', () => {
+    const c = new TrainingController(T);
+    c.setTarget(target);
+    c.update(frame(0, 100_000));
+    c.update(frame(100, 100_000));
+    c.setBreak(true);
+    // Sitting up on a break: red, but not counted.
+    let t = 100;
+    for (let i = 0; i < 50; i++) {
+      t += 100;
+      const r = c.update(frame(t, 120_000));
+      expect(r.zone).toBeNull();
+      expect(r.onBreak).toBe(true);
+    }
+    expect(c.reading().hold.redMs).toBe(0);
+    // Back in green: still on break for 2 s, then counting again.
+    for (let i = 0; i < 19; i++) c.update(frame((t += 100), 100_000));
+    expect(c.reading().onBreak).toBe(true);
+    const r = c.update(frame((t += 100), 100_000));
+    expect(r.onBreak).toBe(false);
+    expect(r.zone).toBe('green');
+    expect(c.isOnBreak).toBe(false);
+  });
+
+  it('restarts the 2 s count when the position slips during a break', () => {
+    const c = new TrainingController(T);
+    c.setTarget(target);
+    c.update(frame(0, 100_000));
+    c.setBreak(true);
+    let t = 0;
+    for (let i = 0; i < 15; i++) c.update(frame((t += 100), 100_000));
+    c.update(frame((t += 100), 120_000));
+    for (let i = 0; i < 15; i++) c.update(frame((t += 100), 100_000));
+    expect(c.reading().onBreak).toBe(true);
+    c.setBreak(false);
+    expect(c.update(frame((t += 100), 120_000)).zone).toBe('red');
+  });
+});
+
+describe('position kinds', () => {
+  const aeroMask = fillRect(emptyMask(100, 100), 100, 30, 30, 70, 90);
+  // Base bar: hands wide, torso higher.
+  const baseMask = fillRect(fillRect(emptyMask(100, 100), 100, 35, 15, 65, 90), 100, 10, 40, 90, 50);
+  const target: TrainingTarget = {
+    areaPx: 100_000,
+    areaM2: 0.4,
+    cameraWidth: 1280,
+    cameraHeight: 720,
+    mask: aeroMask,
+    maskWidth: 100,
+    maskHeight: 100,
+    markerCenter: { x: 640, y: 500 },
+    upper: null,
+  };
+  const ref = { kind: 'basebar' as const, mask: baseMask, maskWidth: 100, maskHeight: 100, markerCenter: { x: 640, y: 500 } };
+  const frame = (t: number, mask: Uint8Array, px = 104_000): TrainingFrame => ({ ...sample(t, px, mask), smoothedPx: px });
+  /** Feed `ms` of one silhouette at 10 Hz from `t`; returns the last time. */
+  const ride = (c: TrainingController, t: number, ms: number, mask: Uint8Array, px?: number) => {
+    for (let end = t + ms; t < end; ) c.update(frame((t += 100), mask, px));
+    return t;
+  };
+
+  it('stays aero with no saved base bar or climbing position', () => {
+    const c = new TrainingController(T);
+    c.setTarget(target);
+    ride(c, 0, 3000, baseMask);
+    expect(c.reading().kind).toBe('aero');
+    expect(c.reading().kindScores).toEqual({});
+  });
+
+  it('recognises the base bar after about 2.5 s and counts it apart from the zones', () => {
+    const c = new TrainingController(T);
+    c.setTarget(target);
+    c.setReferences([ref]);
+    let t = ride(c, 0, 2000, aeroMask, 100_000);
+    expect(c.reading()).toMatchObject({ kind: 'aero', zone: 'green' });
+    t = ride(c, t, 1000, baseMask);
+    expect(c.reading().kind).toBe('aero');
+    t = ride(c, t, 3000, baseMask);
+    const r = c.reading();
+    expect(r.kind).toBe('basebar');
+    expect(r.zone).toBeNull();
+    expect(r.kindScores.basebar).toBe(1);
+    expect(r.hold.redMs).toBe(0);
+    expect(r.hold.kindMs.basebar).toBeGreaterThan(1000);
+    expect(r.hold.kindMs.basebar).toBeLessThan(2000);
+    expect(r.hold.kindMs.aero).toBeGreaterThan(3000);
+  });
+
+  it('can count the base bar as red', () => {
+    const c = new TrainingController(T);
+    c.setTarget(target);
+    c.setReferences([ref]);
+    c.setKindOptions({ detect: true, baseBarRed: true, minMatch: 0.85 });
+    ride(c, 0, 4000, baseMask);
+    expect(c.reading()).toMatchObject({ kind: 'basebar', zone: 'red' });
+  });
+
+  it('ignores the saved positions when detection is off', () => {
+    const c = new TrainingController(T);
+    c.setTarget(target);
+    c.setReferences([ref]);
+    c.setKindOptions({ detect: false, baseBarRed: false, minMatch: 0.85 });
+    ride(c, 0, 4000, baseMask);
+    expect(c.reading().kind).toBe('aero');
   });
 });
 

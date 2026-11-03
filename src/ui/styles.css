@@ -473,6 +473,12 @@ video.stage-layer {
   .sidebar {
     width: auto;
   }
+  /* In a column the area has no height of its own: give it the camera's shape. */
+  .stage-area {
+    flex: none;
+    width: 100%;
+    aspect-ratio: 16 / 9;
+  }
 }
 
 /* Phase 2: segmentation */
@@ -949,6 +955,33 @@ video.stage-layer {
   top: 45%;
   font-size: 20px;
   font-weight: 600;
+  text-align: center;
+}
+
+.hud-kind {
+  border: 2px solid;
+}
+
+.hud-kind-tag {
+  font-weight: 700;
+}
+
+.hud-kinds {
+  font-size: 11px;
+  white-space: nowrap;
+}
+
+.kind-badge {
+  font-size: 11px;
+  font-weight: 700;
+  white-space: nowrap;
+}
+
+.hud-paused-sub {
+  display: block;
+  font-size: 13px;
+  font-weight: 500;
+  color: var(--muted);
 }
 
 .hud-note {

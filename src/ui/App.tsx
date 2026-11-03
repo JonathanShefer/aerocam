@@ -9,6 +9,7 @@ import { TrainingController } from '../metrics/training';
 import { SessionRecorder, type SessionRecord } from '../metrics/session';
 import { deleteSession, listSessions, saveSession } from '../storage/sessions';
 import { backToAuto, MASK_VIEWS, withTuning, zoneThresholds, type MaskView } from '../settings/settings';
+import type { PositionKind } from '../metrics/positionKind';
 import { deletePosition, listPositions, positionFromRecording, savePosition, type SavedPosition } from '../storage/positions';
 import type { UV } from '../vision/roi';
 import { CameraProblemView } from './components/CameraProblemView';
@@ -119,6 +120,24 @@ export function App() {
   // Keyed on the id: reloading the list (after saving another position) must not reset the clocks.
   const activeTargetId = activeTarget?.id ?? null;
   useEffect(() => training.setTarget(activeTarget), [training, activeTargetId]);
+  // Base bar / climbing positions: recognised while riding, never the target.
+  const kindRefsKey = positions
+    .filter((p) => p.kind !== 'aero')
+    .map((p) => p.id)
+    .join(',');
+  useEffect(() => {
+    training.setReferences(
+      positions.flatMap((p) =>
+        p.kind === 'aero' ? [] : [{ kind: p.kind, mask: p.mask, maskWidth: p.maskWidth, maskHeight: p.maskHeight, markerCenter: p.markerCenter }],
+      ),
+    );
+    // eslint-disable-next-line react-hooks/exhaustive-deps -- only when the set of saved references changes
+  }, [training, kindRefsKey]);
+  const { detectPositions, baseBarRed, kindMatchPct } = settings.training;
+  useEffect(
+    () => training.setKindOptions({ detect: detectPositions, baseBarRed, minMatch: kindMatchPct / 100 }),
+    [training, detectPositions, baseBarRed, kindMatchPct],
+  );
   useEffect(() => training.setThresholds(zoneThresholds(settings.training)), [training, settings.training]);
   useEffect(() => training.setZoneBasis(settings.training.zoneBasis), [training, settings.training.zoneBasis]);
   useEffect(() => training.setSmoothing(settings.smoothingSeconds * 1000), [training, settings.smoothingSeconds]);
@@ -186,16 +205,25 @@ export function App() {
   };
 
   const storePosition = useCallback(
-    (pending: PendingTarget, name: string) => {
-      const position = positionFromRecording(pending.rec, name, pending.snapshot);
+    (pending: PendingTarget, name: string, kind: PositionKind = 'aero') => {
+      const position = positionFromRecording(pending.rec, name, pending.snapshot, Date.now(), kind);
       return savePosition(position)
         .then(reloadPositions)
-        .then(() => updateSettings({ activeTargetId: position.id }));
+        .then(() => {
+          // Only an aero position becomes the target; base bar / climbing ones are recognised.
+          if (kind === 'aero') updateSettings({ activeTargetId: position.id });
+        });
     },
     [reloadPositions, updateSettings],
   );
+  const kindCount = (k: PositionKind) => positions.filter((p) => p.kind === k).length;
+  const defaultNames: Record<PositionKind, string> = {
+    aero: `Aero ${kindCount('aero') + 1}`,
+    basebar: kindCount('basebar') ? `Base bar ${kindCount('basebar') + 1}` : 'Base bar',
+    climb: kindCount('climb') ? `Climb ${kindCount('climb') + 1}` : 'Climb',
+  };
   const nextNameRef = useRef('Aero 1');
-  nextNameRef.current = `Aero ${positions.length + 1}`;
+  nextNameRef.current = defaultNames.aero;
 
   const onRecorded = useCallback(
     (rec: RecordedTarget, snapshot: Blob | null) => {
@@ -212,10 +240,10 @@ export function App() {
     },
     [storePosition],
   );
-  const saveTarget = (name: string) => {
+  const saveTarget = (name: string, kind: PositionKind) => {
     if (!pendingTarget) return;
     setPendingTarget(null);
-    storePosition(pendingTarget, name).catch((err: unknown) => console.error('Could not save the position', err));
+    storePosition(pendingTarget, name, kind).catch((err: unknown) => console.error('Could not save the position', err));
   };
 
   const busyRef = useRef(false);
@@ -400,7 +428,8 @@ export function App() {
     return () => document.removeEventListener('fullscreenchange', onChange);
   }, []);
 
-  // Keyboard: F full screen, G guides, M mirror, B capture background, R draw area, V mask view, Esc close.
+  // Keyboard: F full screen, G guides, M mirror, B capture background, R draw area, V mask view,
+  // T record target, P break, Esc close.
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
       if (e.metaKey || e.ctrlKey || e.altKey || e.repeat) return;
@@ -427,12 +456,14 @@ export function App() {
       else if (key === 'r') setRoiEditing((on) => !on);
       else if (key === 'v') updateSettings({ maskView: nextMaskView(s.maskView) });
       else if (key === 't') startTargetRecording();
+      // P, or PageDown from a presentation clicker held on the bars.
+      else if (key === 'p' || e.key === 'PageDown') training.setBreak(!training.isOnBreak);
       else return;
       e.preventDefault();
     };
     window.addEventListener('keydown', onKey);
     return () => window.removeEventListener('keydown', onKey);
-  }, [updateSettings, startBackgroundCountdown, startTargetRecording]);
+  }, [updateSettings, startBackgroundCountdown, startTargetRecording, training]);
 
   const retry = () => {
     refreshCameras();
@@ -442,7 +473,6 @@ export function App() {
   const vision = status === 'live' ? (stats?.vision ?? null) : null;
   const trainingReading = vision?.training ?? null;
   useCues(trainingReading && trainingReading.zone !== null ? trainingReading.hold.outOfGreenMs : null, settings.training);
-  const nextName = `Aero ${positions.length + 1}`;
 
   // Session: one row per second from the 4 Hz stats (smoothed area, delta, zone).
   useEffect(() => {
@@ -452,6 +482,8 @@ export function App() {
       metersPerPixel: vision.metersPerPixel,
       delta: vision.training.delta?.delta ?? null,
       zone: vision.training.zone,
+      onBreak: vision.training.onBreak,
+      kind: vision.training.kind,
       shape: vision.training.shape,
     });
   }, [recorder, vision]);
@@ -612,7 +644,7 @@ export function App() {
               countdown={targetCountdown}
               pending={pendingTarget}
               mirror={settings.mirror}
-              defaultName={nextName}
+              defaultNames={defaultNames}
               handsFree={settings.training.gestureStart && handStatus === 'ready'}
               onRecord={startTargetRecording}
               onCancelRecord={cancelTargetRecording}
@@ -622,6 +654,8 @@ export function App() {
               onDelete={removePosition}
               onCompare={() => setCompareOpen(true)}
               onResetHold={() => training.resetHold()}
+              onBreak={vision?.training.onBreak ?? false}
+              onToggleBreak={() => training.setBreak(!training.isOnBreak)}
             />
           }
           session={
@@ -670,7 +704,7 @@ export function App() {
             onClose={() => setHistoryOpen(false)}
           />
         )}
-        {compareOpen && <CompareView positions={positions} mirror={settings.mirror} onClose={() => setCompareOpen(false)} />}
+        {compareOpen && <CompareView positions={positions.filter((p) => p.kind === 'aero')} mirror={settings.mirror} onClose={() => setCompareOpen(false)} />}
         {settingsOpen && (
           <SettingsDrawer
             settings={settings}

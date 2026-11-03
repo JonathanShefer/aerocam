@@ -29,6 +29,14 @@ describe('saved positions', () => {
     expect(positionFromRecording(rec, '   ', null).name).toBe('Position');
   });
 
+  it('keeps the position kind; older records without one are aero', () => {
+    const base = positionFromRecording(rec, 'Base bar', null, 1000, 'basebar');
+    expect(parsePosition(base)?.kind).toBe('basebar');
+    const { kind: _drop, ...old } = positionFromRecording(rec, 'Old', null);
+    expect(parsePosition(old)?.kind).toBe('aero');
+    expect(parsePosition({ ...base, kind: 'sprint' })?.kind).toBe('aero');
+  });
+
   it('drops malformed records', () => {
     const p = positionFromRecording(rec, 'A', null);
     expect(parsePosition(null)).toBeNull();

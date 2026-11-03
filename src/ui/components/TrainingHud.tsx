@@ -1,7 +1,8 @@
 import { useEffect, useRef } from 'react';
 import { formatDuration, STRIP_MS, STRIP_STEP_MS, type HoldSummary, type StripCell } from '../../metrics/holdTracker';
 import type { TrainingReading } from '../../metrics/training';
-import { ZONE_CSS } from '../zoneColor';
+import { KIND_LABELS } from '../../metrics/positionKind';
+import { CELL_CSS, ZONE_CSS } from '../zoneColor';
 
 interface Props {
   reading: TrainingReading;
@@ -51,7 +52,10 @@ export function TrainingHud({ reading, strip, targetName, metersPerPixel: barsSc
   // Head, shoulders and elbows sit behind the bars: farther away, so each pixel there is longer.
   const metersPerPixel = barsScale === null ? null : barsScale * depth;
   const live = zone !== null;
+  // On the base bar or climbing the position is still measured, just not judged.
+  const measured = live || reading.kind !== null;
   const zoneClass = live ? `zone-${zone}` : 'zone-paused';
+  const apart = reading.kind === 'basebar' || reading.kind === 'climb' ? reading.kind : null;
 
   return (
     <>
@@ -59,17 +63,17 @@ export function TrainingHud({ reading, strip, targetName, metersPerPixel: barsSc
         <div className="hud-bar">
           <HudStat
             label={`Position vs ${targetName}${reading.basis === 'upper' ? ' · upper body' : ''}`}
-            value={live ? percentText(delta?.delta ?? null) : '–'}
+            value={measured ? percentText(delta?.delta ?? null) : '–'}
             className={zoneClass}
             big
           />
           <HudStat
             label="Frontal area → CdA"
-            value={live ? percentText(reading.wholeDelta) : '–'}
+            value={measured ? percentText(reading.wholeDelta) : '–'}
             title="Whole silhouette vs the target. CdA changes by about the same % (Cd assumed unchanged)."
           />
           <span className="hud-sep" />
-          {shape && live ? (
+          {shape && measured ? (
             <>
               <HudStat label="Head" value={signed(shape.upPx, metersPerPixel)} title="Top of the head vs the bars line, compared with the target" />
               <HudStat
@@ -90,9 +94,22 @@ export function TrainingHud({ reading, strip, targetName, metersPerPixel: barsSc
           />
           <HudStat label="Streak · best" value={formatDuration(hold.currentGreenStreakMs)} unit={formatDuration(hold.bestGreenStreakMs)} />
         </div>
-        <InPosition hold={hold} />
+        <InPosition hold={hold} kind={reading.kind} perfect={zone === 'green'} />
       </div>
-      {!live && <div className="hud-paused">Paused — get back on the bike in view</div>}
+      {apart && !live && !reading.onBreak && (
+        <div className="hud-paused hud-kind" style={{ borderColor: CELL_CSS[apart] }}>
+          {KIND_LABELS[apart]} — {apart === 'climb' ? 'not counted' : 'counted apart'}
+          <span className="hud-paused-sub">Back on the extensions and it counts again</span>
+        </div>
+      )}
+      {reading.onBreak ? (
+        <div className="hud-paused">
+          Break — not counted
+          <span className="hud-paused-sub">Back in green for 2 s ends it · P</span>
+        </div>
+      ) : (
+        !measured && <div className="hud-paused">Paused — get back on the bike in view</div>
+      )}
       {delta?.basis === 'px' && (
         <div className="hud-note">Comparing pixels (not calibrated) — keep the camera exactly where it was</div>
       )}
@@ -102,12 +119,20 @@ export function TrainingHud({ reading, strip, targetName, metersPerPixel: barsSc
 }
 
 /** The headline: share of the riding time not in red (green + yellow), with the zone split under it. */
-function InPosition({ hold }: { hold: HoldSummary }) {
+function InPosition({ hold, kind, perfect }: { hold: HoldSummary; kind: TrainingReading['kind']; perfect: boolean }) {
   const counted = hold.activeMs > 0;
   const split = (ms: number) => `${counted ? (100 * ms) / hold.activeMs : 0}%`;
   return (
     <div className="hud-hold" title="Share of the riding time in green or yellow (not red). Paused time is not counted.">
-      <span className="hud-label">In position</span>
+      <span className="hud-label">
+        In position
+        {kind && (
+          <span className="hud-kind-tag" style={{ color: kind === 'aero' ? undefined : CELL_CSS[kind] }}>
+            {' · '}
+            {kind === 'aero' ? (perfect ? 'Aero · perfect' : 'Aero') : KIND_LABELS[kind]}
+          </span>
+        )}
+      </span>
       <span className="hud-hold-value">
         {counted ? Math.round(hold.inPositionShare * 100) : '–'}
         {counted && <span className="hud-hold-pct">%</span>}
@@ -120,6 +145,13 @@ function InPosition({ hold }: { hold: HoldSummary }) {
       <span className="hud-unit">
         {formatDuration(hold.greenMs + hold.yellowMs)} of {formatDuration(hold.activeMs)}
       </span>
+      {hold.kindMs.basebar + hold.kindMs.climb > 0 && (
+        <span className="hud-unit hud-kinds">
+          Aero {formatDuration(hold.kindMs.aero)}
+          {hold.kindMs.basebar > 0 && ` · Base bar ${formatDuration(hold.kindMs.basebar)}`}
+          {hold.kindMs.climb > 0 && ` · Climb ${formatDuration(hold.kindMs.climb)}`}
+        </span>
+      )}
     </div>
   );
 }
@@ -164,7 +196,7 @@ function ZoneStrip({ strip }: { strip: readonly StripCell[] }) {
     // Newest on the right; older cells scroll left.
     const offset = cells - strip.length;
     strip.forEach((cell, i) => {
-      ctx.fillStyle = cell ? ZONE_CSS[cell] : PAUSED_CSS;
+      ctx.fillStyle = cell ? CELL_CSS[cell] : PAUSED_CSS;
       ctx.fillRect(Math.floor((offset + i) * cw), 0, Math.ceil(cw), h);
     });
   }, [strip]);

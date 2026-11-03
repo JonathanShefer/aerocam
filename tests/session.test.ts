@@ -27,6 +27,28 @@ describe('SessionRecorder', () => {
 });
 
 describe('analyzeSession', () => {
+  it('splits the ride by position; perfect aero is green within aero time', () => {
+    const r = rows(['green', 0, 30], ['yellow', 0.05, 10], [null, 0.2, 15], [null, 0.3, 5]);
+    r.slice(40, 55).forEach((row) => (row.kind = 'basebar'));
+    r.slice(55, 60).forEach((row) => (row.kind = 'climb'));
+    const a = analyzeSession(r);
+    expect(a.kindS).toEqual({ aero: 40, basebar: 15, climb: 5 });
+    expect(a.perfectAero).toBeCloseTo(30 / 40, 10);
+    expect(a.inPosition).toBe(1);
+  });
+
+  it('counts breaks apart from the riding time', () => {
+    const r = rows(['green', 0, 30], [null, 0, 20], ['green', 0, 10], [null, 0, 5], ['red', 0.1, 10]);
+    // 20 s and 5 s pauses are breaks; out-of-frame pauses are not.
+    r.slice(30, 50).forEach((row) => (row.onBreak = true));
+    const a = analyzeSession(r);
+    expect(a.breaks).toBe(1);
+    expect(a.breakS).toBe(20);
+    expect(a.activeS).toBe(50);
+    expect(a.inPosition).toBeCloseTo(40 / 50, 10);
+  });
+
+
   it('zones, longest streak, first slip, recovery and score', () => {
     // 60 green, 10 yellow, 30 green, 5 red, 20 paused, 15 green
     const a = analyzeSession(rows(['green', 0, 60], ['yellow', 0.03, 10], ['green', 0, 30], ['red', 0.08, 5], [null, 0, 20], ['green', 0, 15]));
@@ -37,6 +59,7 @@ describe('analyzeSession', () => {
     expect(a.meanRecoveryS).toBeCloseTo((10 + 5) / 2, 10);
     expect(a.score).toBe(Math.round((100 * (105 + 5)) / 120));
     expect(a.inPosition).toBeCloseTo(115 / 120, 10);
+    expect([a.breaks, a.breakS]).toEqual([0, 0]);
   });
 
   it('measures fatigue drift per 10 minutes and first vs last 10 minutes', () => {
@@ -51,7 +74,7 @@ describe('analyzeSession', () => {
 
   it('handles an empty or all-paused session', () => {
     const a = analyzeSession(rows([null, 0, 30]));
-    expect(a).toMatchObject({ activeS: 0, green: 0, inPosition: 0, meanDelta: null, score: null, driftPer10Min: null, first10: null });
+    expect(a).toMatchObject({ activeS: 0, green: 0, inPosition: 0, breaks: 0, meanDelta: null, score: null, driftPer10Min: null, first10: null });
     expect(analyzeSession(rows(['green', 0.01, 120])).driftPer10Min).toBeNull(); // under 5 min
   });
 

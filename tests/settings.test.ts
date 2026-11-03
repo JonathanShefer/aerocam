@@ -3,6 +3,7 @@ import {
   backToAuto,
   DEFAULT_SEGMENTATION,
   DEFAULT_SETTINGS,
+  LIMITS_VERSION,
   loadSettings,
   parseSettings,
   saveSettings,
@@ -113,8 +114,8 @@ describe('settings', () => {
 
   it('resets zone limits when red does not start above yellow', () => {
     const s = parseSettings(JSON.stringify({ training: { yellowAbovePct: 6, redAbovePct: 4 } }));
-    expect(s.training.yellowAbovePct).toBe(2);
-    expect(s.training.redAbovePct).toBe(5);
+    expect(s.training.yellowAbovePct).toBe(4);
+    expect(s.training.redAbovePct).toBe(10);
   });
 
   it('keeps a known theme and ignores unknown ones', () => {
@@ -143,5 +144,19 @@ describe('settings', () => {
     expect(s.calibration.extensionGapCm).toBeNull();
     expect(s.calibration.saved).toHaveLength(1);
     expect(s.calibration.useMarker).toBe(true);
+  });
+
+  it('upgrades untouched old zone limits (2 / 5) to the upper-body defaults', () => {
+    const s = parseSettings(JSON.stringify({ training: { yellowAbovePct: 2, redAbovePct: 5 } }));
+    expect(s.training.yellowAbovePct).toBe(4);
+    expect(s.training.redAbovePct).toBe(10);
+    expect(s.training.limitsVersion).toBe(LIMITS_VERSION);
+  });
+
+  it('keeps limits the rider chose, old or new', () => {
+    const old = parseSettings(JSON.stringify({ training: { yellowAbovePct: 3, redAbovePct: 6 } }));
+    expect([old.training.yellowAbovePct, old.training.redAbovePct]).toEqual([3, 6]);
+    const chosen = parseSettings(JSON.stringify({ training: { yellowAbovePct: 2, redAbovePct: 5, limitsVersion: 2 } }));
+    expect([chosen.training.yellowAbovePct, chosen.training.redAbovePct]).toEqual([2, 5]);
   });
 });

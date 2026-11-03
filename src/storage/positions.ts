@@ -1,9 +1,12 @@
+import { POSITION_KINDS, type PositionKind } from '../metrics/positionKind';
 import type { Point, RecordedTarget, UpperBody } from '../metrics/targetRecorder';
 
 /** A saved target position. Stored only in this browser's IndexedDB. */
 export interface SavedPosition {
   id: string;
   name: string;
+  /** Aero positions can be the target; base bar / climbing ones are only recognised. Older records: aero. */
+  kind: PositionKind;
   createdAt: number;
   areaPx: number;
   areaM2: number | null;
@@ -20,10 +23,17 @@ export interface SavedPosition {
   snapshot: Blob | null;
 }
 
-export function positionFromRecording(rec: RecordedTarget, name: string, snapshot: Blob | null, now = Date.now()): SavedPosition {
+export function positionFromRecording(
+  rec: RecordedTarget,
+  name: string,
+  snapshot: Blob | null,
+  now = Date.now(),
+  kind: PositionKind = 'aero',
+): SavedPosition {
   return {
     id: `pos-${now.toString(36)}-${Math.random().toString(36).slice(2, 8)}`,
     name: name.trim() || 'Position',
+    kind,
     createdAt: now,
     areaPx: rec.areaPx,
     areaM2: rec.areaM2,
@@ -76,9 +86,11 @@ export function parsePosition(v: unknown): SavedPosition | null {
     }
   }
   const blob = typeof Blob !== 'undefined' && snapshot instanceof Blob ? snapshot : null;
+  const kind = (POSITION_KINDS as readonly unknown[]).includes(v['kind']) ? (v['kind'] as PositionKind) : 'aero';
   return {
     id,
     name,
+    kind,
     createdAt,
     areaPx,
     areaM2: areaM2 as number | null,

@@ -1,10 +1,19 @@
 import { useState } from 'react';
 import { formatDuration } from '../../metrics/holdTracker';
+import type { PositionKind } from '../../metrics/positionKind';
 import { analyzeSession, sessionToCsv, type SessionRecord } from '../../metrics/session';
 import { downloadFile } from '../../storage/sessions';
-import { ZONE_CSS } from '../zoneColor';
+import { CELL_CSS } from '../zoneColor';
 
 const pct = (x: number | null, digits = 0) => (x === null ? '–' : `${(x * 100).toFixed(digits)}%`);
+
+/** "12:00 · 2:30 · 0:40": time on the extensions, the base bar and climbing. */
+function positionSplit(k: Record<PositionKind, number>): string {
+  const total = k.aero + k.basebar + k.climb;
+  if (total === 0) return '–';
+  const part = (s: number) => `${formatDuration(s * 1000)} (${Math.round((100 * s) / total)}%)`;
+  return `${part(k.aero)} · ${part(k.basebar)} · ${part(k.climb)}`;
+}
 const signedPct = (x: number | null) => (x === null ? '–' : `${x > 0 ? '+' : ''}${(x * 100).toFixed(1)}%`);
 const dateLabel = (ms: number) =>
   new Date(ms).toLocaleString(undefined, { day: 'numeric', month: 'short', hour: '2-digit', minute: '2-digit' });
@@ -92,7 +101,7 @@ function DeltaChart({ session }: { session: SessionRecord }) {
           y={h - 22}
           width={Math.max(1, w / end)}
           height="14"
-          fill={r.zone ? ZONE_CSS[r.zone] : 'var(--hair)'}
+          fill={r.kind === 'basebar' || r.kind === 'climb' ? CELL_CSS[r.kind] : r.zone ? CELL_CSS[r.zone] : 'var(--hair)'}
         />
       ))}
       <text x="4" y={h - 26} className="chart-label">
@@ -111,6 +120,9 @@ export function SessionSummary({ session, onClose }: { session: SessionRecord; o
   const name = `aerocam-${new Date(session.startedAt).toISOString().slice(0, 16).replace(':', '')}`;
   const stats: [string, string][] = [
     ['In position (not red)', `${formatDuration(a.inPosition * a.activeS * 1000)} · ${pct(a.inPosition)}`],
+    ['Perfect aero (green, of aero time)', a.kindS.aero ? pct(a.perfectAero) : '–'],
+    ['Aero / base bar / climbing', positionSplit(a.kindS)],
+    ['Breaks (not counted)', a.breaks === 0 ? 'none' : `${a.breaks} · ${formatDuration(a.breakS * 1000)}`],
     ['Score', a.score === null ? '–' : `${a.score}/100`],
     ['Time in green', `${formatDuration(a.green * a.activeS * 1000)} · ${pct(a.green)}`],
     ['Yellow / red', `${pct(a.yellow)} / ${pct(a.red)}`],

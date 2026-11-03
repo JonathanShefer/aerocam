@@ -4,13 +4,15 @@ import { markerBits, MARKER_GRID } from '../calibration/arucoDictionary';
 export const DEMO_CAMERA_ID = 'aerocam-demo';
 export const DEMO_CAMERA_LABEL = 'Demo rider (no camera)';
 
-export type DemoPose = 'away' | 'aero' | 'head-up' | 'lean' | 'upright';
+export type DemoPose = 'away' | 'aero' | 'head-up' | 'lean' | 'upright' | 'basebar' | 'climb';
 export const DEMO_POSES: readonly { id: DemoPose; label: string }[] = [
   { id: 'away', label: 'Off the bike' },
   { id: 'aero', label: 'Aero' },
   { id: 'head-up', label: 'Head up' },
   { id: 'lean', label: 'Lean left' },
   { id: 'upright', label: 'Sit up' },
+  { id: 'basebar', label: 'Base bar' },
+  { id: 'climb', label: 'Climb (standing)' },
 ];
 
 const W = 960;
@@ -31,13 +33,18 @@ interface Shape {
   handsWide: number;
   /** Upper body shifted sideways, image px (+ = image right = the rider's left). */
   shiftX: number;
+  /** Side-to-side rocking amplitude, px (standing on the pedals). */
+  rock: number;
 }
 
 const SHAPES: Record<Exclude<DemoPose, 'away'>, Shape> = {
-  aero: { headY: 214, shoulderY: 246, shoulderHalf: 78, handsWide: 0, shiftX: 0 },
-  'head-up': { headY: 192, shoulderY: 238, shoulderHalf: 80, handsWide: 0, shiftX: 0 },
-  lean: { headY: 214, shoulderY: 246, shoulderHalf: 78, handsWide: 0, shiftX: 18 },
-  upright: { headY: 132, shoulderY: 186, shoulderHalf: 90, handsWide: 1, shiftX: 0 },
+  aero: { headY: 214, shoulderY: 246, shoulderHalf: 78, handsWide: 0, shiftX: 0, rock: 0 },
+  'head-up': { headY: 192, shoulderY: 238, shoulderHalf: 80, handsWide: 0, shiftX: 0, rock: 0 },
+  lean: { headY: 214, shoulderY: 246, shoulderHalf: 78, handsWide: 0, shiftX: 18, rock: 0 },
+  // Sitting up with the forearms still on the pads: a slip, judged red.
+  upright: { headY: 150, shoulderY: 200, shoulderHalf: 86, handsWide: 0, shiftX: 0, rock: 0 },
+  basebar: { headY: 168, shoulderY: 212, shoulderHalf: 86, handsWide: 1, shiftX: 0, rock: 0 },
+  climb: { headY: 104, shoulderY: 160, shoulderHalf: 90, handsWide: 1, shiftX: 0, rock: 16 },
 };
 
 const lerp = (a: number, b: number, k: number) => a + (b - a) * k;
@@ -95,6 +102,7 @@ export class DemoCamera {
         shoulderHalf: lerp(this.shape.shoulderHalf, goal.shoulderHalf, k),
         handsWide: lerp(this.shape.handsWide, goal.handsWide, k),
         shiftX: lerp(this.shape.shiftX, goal.shiftX, k),
+        rock: lerp(this.shape.rock, goal.rock, k),
       };
     }
 
@@ -122,6 +130,8 @@ export class DemoCamera {
     const ctx = this.ctx;
     const s = this.shape;
     const crank = Math.sin(t * 2 * Math.PI * 1.4) * 14;
+    // Standing riders rock the bike-side upper body once per pedal stroke.
+    const shift = s.shiftX + s.rock * Math.sin(t * 2 * Math.PI * 0.7);
     ctx.lineCap = 'round';
     ctx.lineJoin = 'round';
 
@@ -146,7 +156,7 @@ export class DemoCamera {
 
     // Torso, arms and head can shift sideways (leaning); bars and marker stay with the bike.
     ctx.save();
-    ctx.translate(s.shiftX, 0);
+    ctx.translate(shift, 0);
     // Torso (navy jersey), foreshortened in aero.
     ctx.fillStyle = '#1f2f57';
     ctx.beginPath();
@@ -167,13 +177,13 @@ export class DemoCamera {
     }
 
     // Bars and extension pads stay with the bike.
-    ctx.translate(-s.shiftX, 0);
+    ctx.translate(-shift, 0);
     ctx.fillStyle = '#0f1012';
     roundRect(ctx, CX - 96, 292, 192, 9, 4);
     roundRect(ctx, CX - 54, 280, 28, 10, 4);
     roundRect(ctx, CX + 26, 280, 28, 10, 4);
 
-    ctx.translate(s.shiftX, 0);
+    ctx.translate(shift, 0);
     // Head: face under a white aero helmet with a dark visor.
     ctx.fillStyle = '#c9977a';
     ellipse(ctx, CX, s.headY + 16, 23, 24);

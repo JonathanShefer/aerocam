@@ -1,3 +1,4 @@
+import type { PositionKind } from './positionKind';
 import type { Zone } from './zones';
 
 /** One strip cell per this interval. */
@@ -7,8 +8,11 @@ export const STRIP_MS = 5 * 60_000;
 /** A longer gap between updates (tab hidden, frame drop) counts as at most this. */
 export const MAX_STEP_MS = 250;
 
-/** null = paused (no target, rider out of frame). */
-export type StripCell = Zone | null;
+/** A zone while in aero; base bar / climbing when recognised; null = paused (no target, out of frame, break). */
+export type StripCell = Zone | 'basebar' | 'climb' | null;
+
+type CellMs = Record<'green' | 'yellow' | 'red' | 'basebar' | 'climb', number>;
+const emptyCell = (): CellMs => ({ green: 0, yellow: 0, red: 0, basebar: 0, climb: 0 });
 
 export interface HoldSummary {
   /** Time counted (not paused), ms. */
@@ -25,6 +29,8 @@ export interface HoldSummary {
   /** How long the position has been out of green right now (0 while green or paused). */
   outOfGreenMs: number;
   paused: boolean;
+  /** Time on the extensions, on the base bar and climbing (breaks and out of frame not counted). */
+  kindMs: Record<PositionKind, number>;
 }
 
 /**
@@ -34,35 +40,44 @@ export interface HoldSummary {
 export class HoldTracker {
   private lastT: number | null = null;
   private zoneMs = { green: 0, yellow: 0, red: 0 };
+  private kindMs: Record<PositionKind, number> = { aero: 0, basebar: 0, climb: 0 };
   private streakMs = 0;
   private bestStreakMs = 0;
   private outMs = 0;
   private paused = true;
   private strip: StripCell[] = [];
   private stripStart: number | null = null;
-  /** Time spent per zone in the strip cell being filled. */
-  private cellMs = { green: 0, yellow: 0, red: 0 };
+  /** Time spent per zone / position in the strip cell being filled. */
+  private cellMs = emptyCell();
 
   reset(): void {
     this.lastT = null;
     this.zoneMs = { green: 0, yellow: 0, red: 0 };
+    this.kindMs = { aero: 0, basebar: 0, climb: 0 };
     this.streakMs = 0;
     this.bestStreakMs = 0;
     this.outMs = 0;
     this.paused = true;
     this.strip = [];
     this.stripStart = null;
-    this.cellMs = { green: 0, yellow: 0, red: 0 };
+    this.cellMs = emptyCell();
   }
 
-  /** Call once per processed frame with the current zone, or null when paused. */
-  add(t: number, zone: Zone | null): void {
+  /**
+   * Call once per processed frame with the current zone (null when not judged) and position
+   * (null when paused; defaults to aero whenever there is a zone).
+   */
+  add(t: number, zone: Zone | null, kind: PositionKind | null = zone === null ? null : 'aero'): void {
     const dt = this.lastT === null ? 0 : Math.min(MAX_STEP_MS, Math.max(0, t - this.lastT));
     this.lastT = t;
     this.paused = zone === null;
+    if (kind !== null && dt > 0) {
+      this.kindMs[kind] += dt;
+      if (kind !== 'aero') this.cellMs[kind] += dt;
+    }
     if (zone !== null && dt > 0) {
       this.zoneMs[zone] += dt;
-      this.cellMs[zone] += dt;
+      if (kind === 'aero' || kind === null) this.cellMs[zone] += dt;
       if (zone === 'green') {
         this.streakMs += dt;
         this.bestStreakMs = Math.max(this.bestStreakMs, this.streakMs);
@@ -91,6 +106,7 @@ export class HoldTracker {
       bestGreenStreakMs: this.bestStreakMs,
       outOfGreenMs: this.outMs,
       paused: this.paused,
+      kindMs: { ...this.kindMs },
     };
   }
 
@@ -106,7 +122,7 @@ export class HoldTracker {
     }
     while (t - this.stripStart >= STRIP_STEP_MS) {
       this.strip.push(dominantZone(this.cellMs));
-      this.cellMs = { green: 0, yellow: 0, red: 0 };
+      this.cellMs = emptyCell();
       this.stripStart += STRIP_STEP_MS;
     }
     const max = STRIP_MS / STRIP_STEP_MS;
@@ -114,12 +130,25 @@ export class HoldTracker {
   }
 }
 
-/** Zone with the most time in a cell; null when the whole cell was paused. Ties go to the worse zone. */
-export function dominantZone(ms: { green: number; yellow: number; red: number }): StripCell {
-  if (ms.green + ms.yellow + ms.red === 0) return null;
-  if (ms.red >= ms.yellow && ms.red >= ms.green) return 'red';
-  if (ms.yellow >= ms.green) return 'yellow';
-  return 'green';
+/** What filled a cell most; null when the whole cell was paused. Ties go to the worse zone. */
+export function dominantZone(ms: { green: number; yellow: number; red: number; basebar?: number; climb?: number }): StripCell {
+  // Tie order: worst first.
+  const order = [
+    ['red', ms.red],
+    ['yellow', ms.yellow],
+    ['basebar', ms.basebar ?? 0],
+    ['climb', ms.climb ?? 0],
+    ['green', ms.green],
+  ] as const;
+  let best: StripCell = null;
+  let bestMs = 0;
+  for (const [cell, v] of order) {
+    if (v > bestMs) {
+      best = cell;
+      bestMs = v;
+    }
+  }
+  return best;
 }
 
 /** A cue is due after `afterMs` out of green, then again every `afterMs` while still out. */
