@@ -553,3 +553,5 @@ warning level, background adaptation over a long ride, Settings â†’ Your data â†
   intro swaps the web tunnel photo for Unsplash `photo4.jpg`; only Unsplash photos, the user's own three-view
   sheet and the Higgsfield clip made from it go up. To update: build, copy `site-dist` into a clone of the repo,
   commit, push.
+- **Source backup:** private repo https://github.com/JonathanShefer/aerocam (`origin`, all branches pushed
+  2026-11-03). Push after each commit the user confirms. Reference media and MediaPipe files are git-ignored.
