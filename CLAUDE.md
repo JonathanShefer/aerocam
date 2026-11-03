@@ -547,3 +547,9 @@ warning level, background adaptation over a long ride, Settings → Your data �
   saved like any camera choice and `sessionStorage['aerocam.entered']` skips the intro until the window closes.
 - Higgsfield (free plan): only `minimax_h3_max` generates (7.5 credits for 5 s 480p with start + end frames);
   2.5 credits left. A corrected orbit (same distance, full turn to the front) is ready to send after a top-up.
+- **Public site (2026-11-03, user's choice to put it online; they decide who gets the link):**
+  https://jonathanshefer.github.io/aerocam-site/ — repo `JonathanShefer/aerocam-site` holds only the built site.
+  `npm run build:site` → `site-dist/` (intro at the root, app under `app/`, base `/aerocam-site/`). The public
+  intro swaps the web tunnel photo for Unsplash `photo4.jpg`; only Unsplash photos, the user's own three-view
+  sheet and the Higgsfield clip made from it go up. To update: build, copy `site-dist` into a clone of the repo,
+  commit, push.

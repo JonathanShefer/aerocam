@@ -11,7 +11,8 @@
     "test": "vitest run",
     "test:watch": "vitest",
     "typecheck": "tsc --noEmit",
-    "build:demo": "tsc --noEmit && VITE_DEMO=1 vite build --base=./ --outDir dist-demo && node scripts/embed-models.mjs"
+    "build:demo": "tsc --noEmit && VITE_DEMO=1 vite build --base=./ --outDir dist-demo && node scripts/embed-models.mjs",
+    "build:site": "node scripts/build-site.mjs"
   },
   "dependencies": {
     "@mediapipe/tasks-vision": "1.1.1",
