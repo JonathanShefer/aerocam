@@ -10,6 +10,9 @@ fi
 
 cd "$CLAUDE_PROJECT_DIR" || exit 0
 
+# Hooks do not get the login shell PATH; node and npm live in the conda base env.
+export PATH="/opt/anaconda3/bin:$PATH"
+
 # Only verify when source or tests have uncommitted changes.
 if [ -z "$(git status --porcelain -- src tests 2>/dev/null)" ]; then
   exit 0

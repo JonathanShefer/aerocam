@@ -1,4 +1,4 @@
-import { useEffect, useState, type CSSProperties, type ReactNode } from 'react';
+import { useEffect, useState, type ReactNode } from 'react';
 import { Icon } from './Icon';
 import type { CameraDevice } from '../../camera/devices';
 import { IDEAL_FPS, IDEAL_HEIGHT, IDEAL_WIDTH } from '../../camera/openCamera';
@@ -7,7 +7,6 @@ import {
   MEASUREMENT_RANGES,
   SEGMENTATION_RANGES,
   PHYSICS_RANGES,
-  THEMES,
   TRAINING_RANGES,
   type PhysicsSettings,
   CALIBRATION_RANGES,
@@ -21,6 +20,7 @@ import type { StageStats } from './CameraStage';
 import { KIND_LABELS } from '../../metrics/positionKind';
 import { REFERENCE_HELP, wheelDiameterMm } from '../../calibration/combine';
 import type { PersistState } from '../../storage/persist';
+import { STOP_TRIM_S } from '../../metrics/session';
 
 export type SegmenterStatus = 'loading' | 'ready' | 'failed';
 
@@ -81,6 +81,7 @@ export function SettingsDrawer(props: Props) {
   const tr = settings.training;
   const vision = stats?.vision ?? null;
   const hasSize = stats !== null && stats.width > 0;
+  const [advancedOpen, setAdvancedOpen] = useState(false);
 
   return (
     <div className="settings-body">
@@ -110,50 +111,38 @@ export function SettingsDrawer(props: Props) {
         <Check label="Framing guides" hotkey="G" checked={settings.showGuides} onChange={(v) => onChange({ showGuides: v })} />
       </Section>
 
-      <Section title="Theme">
-        <div className="theme-grid" role="radiogroup" aria-label="Color theme">
-          {THEMES.map((t) => (
-            <button
-              key={t.id}
-              role="radio"
-              aria-checked={settings.theme === t.id}
-              className={`theme-option${settings.theme === t.id ? ' on' : ''}`}
-              onClick={() => onChange({ theme: t.id })}
-            >
-              <span className={`theme-swatch ${t.dark ? 'dark' : 'light'}`} style={{ '--swatch': t.accent } as CSSProperties} />
-              <span className="theme-name">{t.name}</span>
-              <span className="hint">{t.dark ? 'Dark' : 'Light'}</span>
-            </button>
-          ))}
-        </div>
-      </Section>
-
-      <Section title="Display">
-        <Check label="Show mask" checked={settings.showMask} onChange={(v) => onChange({ showMask: v })} />
-        <label className="field-row">
-          <span>
-            Mask view <kbd>V</kbd>
-          </span>
-          <select className="field" value={settings.maskView} onChange={(e) => onChange({ maskView: e.target.value as MaskView })}>
-            {MASK_VIEWS.map((v) => (
-              <option key={v} value={v}>
-                {VIEW_LABELS[v]}
-              </option>
-            ))}
-          </select>
-        </label>
-        {settings.maskView === 'debug' && (
-          <p className="legend">
-            <span className="swatch sw-bg" /> background only <span className="swatch sw-person" /> AI only{' '}
-            <span className="swatch sw-both" /> both
-          </p>
-        )}
-      </Section>
-
-      <Section title="Training">
+      <Section title="Calibration">
         <p className="hint">
-          Green up to +{tr.yellowAbovePct}% vs the target, yellow up to +{tr.redAbovePct}%, red above. Suggested: 4 / 10 on the
-          upper body, 2 / 5 on the whole silhouette.
+          Print the ArUco marker (DICT_4X4_50, id 0), measure its black square and tape it to the front of the bike facing
+          the camera. It is found automatically every session.
+        </p>
+        <div className="seg-row">
+          <label className="field-row">
+            Marker size
+            <NumberField
+              value={settings.markerSizeCm}
+              range={MEASUREMENT_RANGES.markerSizeCm}
+              onCommit={(v) => onChange({ markerSizeCm: v })}
+            />
+            cm
+          </label>
+          <button className="btn" onClick={props.onPrintMarker}>
+            Print marker
+          </button>
+        </div>
+        <Check label="Use the printed marker when it is seen" checked={settings.calibration.useMarker} onChange={(v) => setCal({ useMarker: v })} />
+        <p className="hint">Without a marker everything still works, in % of your target; the marker adds head and sideways movement in cm.</p>
+      </Section>
+
+      <Section title="Green, yellow and red">
+        <Check
+          label="Show where yellow and red start (dashed lines on the video)"
+          checked={tr.showLimitLines}
+          onChange={(v) => setTraining({ showLimitLines: v })}
+        />
+        <p className="hint">
+          Green up to +{tr.yellowAbovePct}% vs your target, yellow up to +{tr.redAbovePct}%, red above. With the lines on, move a
+          slider and watch the yellow and red lines move around your silhouette.
         </p>
         <Slider
           label="Yellow above (%)"
@@ -169,6 +158,43 @@ export function SettingsDrawer(props: Props) {
           decimals={1}
           onChange={(v) => setTraining({ redAbovePct: v, yellowAbovePct: Math.min(tr.yellowAbovePct, v - 0.5) })}
         />
+      </Section>
+
+      <Section title="Hand signs and sounds">
+        <Check
+          label="Hand signs from the bike"
+          checked={tr.gestureStart}
+          onChange={(v) => setTraining({ gestureStart: v })}
+          badge={
+            props.handStatus && (
+              <span className={`badge ${props.handStatus === 'ready' ? 'tone-good' : props.handStatus === 'failed' ? 'tone-bad' : ''}`}>
+                {props.handStatus}
+              </span>
+            )
+          }
+        />
+        <p className="hint">
+          Hold each sign for 3 s, only while setting up. Both open hands: 3-2-1, then 15 s recording, saved as the new
+          target. Thumb up: start the ride. Once the ride runs, hands are ignored — stop it with the Stop button; the
+          last {STOP_TRIM_S} s (getting off the bike) are left out.
+        </p>
+        <Check label="Countdown beeps" checked={tr.countdownBeeps} onChange={(v) => setTraining({ countdownBeeps: v })} />
+        <Check label="Beep when out of green (during a session)" checked={tr.cueSound} onChange={(v) => setTraining({ cueSound: v })} />
+        <Check label="Voice cue (on-device voice)" checked={tr.cueVoice} onChange={(v) => setTraining({ cueVoice: v })} />
+        <Slider
+          label="Cue after (s out of green)"
+          value={tr.cueAfterSeconds}
+          range={TRAINING_RANGES.cueAfterSeconds}
+          onChange={(v) => setTraining({ cueAfterSeconds: v })}
+        />
+      </Section>
+
+      <details className="advanced" open={advancedOpen} onToggle={(e) => setAdvancedOpen(e.currentTarget.open)}>
+        <summary className="advanced-summary">
+          <span className="advanced-title">Advanced</span>
+          <span className="hint">Zones, display, detection, bike rulers, watts, diagnostics</span>
+        </summary>
+      <Section title="Zones and recognition">
         <label className="field-row">
           <span>Judge position on</span>
           <select
@@ -214,58 +240,28 @@ export function SettingsDrawer(props: Props) {
         <Slider label="Fill opacity" value={tr.fillOpacity} range={TRAINING_RANGES.fillOpacity} onChange={(v) => setTraining({ fillOpacity: v })} />
         <Check label="Show why (red where you stick out)" checked={tr.showWhy} onChange={(v) => setTraining({ showWhy: v })} />
         <Check label="Target outline" checked={tr.showTargetOutline} onChange={(v) => setTraining({ showTargetOutline: v })} />
- <Check
-          label="Hand signs from the bike"
-          checked={tr.gestureStart}
-          onChange={(v) => setTraining({ gestureStart: v })}
-          badge={
-            props.handStatus && (
-              <span className={`badge ${props.handStatus === 'ready' ? 'tone-good' : props.handStatus === 'failed' ? 'tone-bad' : ''}`}>
-                {props.handStatus}
-              </span>
-            )
-          }
-        />
-        <p className="hint">
-          Hold each sign for 3 s. Both open hands: 3-2-1, then 15 s recording, saved as the new target. Thumb up:
-          start a session (clocks reset). Thumb down: stop it.
-        </p>
-        <Check label="Countdown beeps" checked={tr.countdownBeeps} onChange={(v) => setTraining({ countdownBeeps: v })} />
-        <Check label="Beep when out of green (during a session)" checked={tr.cueSound} onChange={(v) => setTraining({ cueSound: v })} />
-        <Check label="Voice cue (on-device voice)" checked={tr.cueVoice} onChange={(v) => setTraining({ cueVoice: v })} />
-        <Slider
-          label="Cue after (s out of green)"
-          value={tr.cueAfterSeconds}
-          range={TRAINING_RANGES.cueAfterSeconds}
-          onChange={(v) => setTraining({ cueAfterSeconds: v })}
-        />
       </Section>
 
-      <Section title="Watts model (estimates)">
-        <p className="hint">
-          A camera measures frontal area, not drag. CdA of the target comes from you (a field test is best); other
-          positions are scaled from it by area.
-        </p>
-        {(
-          [
-            ['cdaRef', 'CdA of the target', 'm²'],
-            ['massKg', 'Rider + bike', 'kg'],
-            ['rho', 'Air density', 'kg/m³'],
-            ['crr', 'Rolling resistance Crr', ''],
-            ['refSpeedKmh', 'Show watts at', 'km/h'],
-            ['refPowerW', 'Show speed at', 'W'],
-          ] as const
-        ).map(([key, label, unit]) => (
-          <label key={key} className="field-row">
-            <span>{label}</span>
-            <NumberField
-              value={settings.physics[key]}
-              range={PHYSICS_RANGES[key]}
-              onCommit={(v) => onChange({ physics: { ...settings.physics, [key]: v } as PhysicsSettings })}
-            />
-            {unit}
-          </label>
-        ))}
+      <Section title="Display">
+        <Check label="Show mask" checked={settings.showMask} onChange={(v) => onChange({ showMask: v })} />
+        <label className="field-row">
+          <span>
+            Mask view <kbd>V</kbd>
+          </span>
+          <select className="field" value={settings.maskView} onChange={(e) => onChange({ maskView: e.target.value as MaskView })}>
+            {MASK_VIEWS.map((v) => (
+              <option key={v} value={v}>
+                {VIEW_LABELS[v]}
+              </option>
+            ))}
+          </select>
+        </label>
+        {settings.maskView === 'debug' && (
+          <p className="legend">
+            <span className="swatch sw-bg" /> background only <span className="swatch sw-person" /> AI only{' '}
+            <span className="swatch sw-both" /> both
+          </p>
+        )}
       </Section>
 
       <Section title="Detection">
@@ -294,6 +290,13 @@ export function SettingsDrawer(props: Props) {
           are), so a long ride does not drift. Needs the AI person mask.
         </p>
         <Slider
+          label="Smoothing (rolling median, s)"
+          value={settings.smoothingSeconds}
+          range={MEASUREMENT_RANGES.smoothingSeconds}
+          decimals={1}
+          onChange={(v) => onChange({ smoothingSeconds: v })}
+        />
+        <Slider
           label="Threshold (× pixel noise)"
           value={seg.sensitivity}
           range={SEGMENTATION_RANGES.sensitivity}
@@ -320,7 +323,7 @@ export function SettingsDrawer(props: Props) {
         />
       </Section>
 
-      <Section title={settings.calibration.bikeName ? `Bike profile — ${settings.calibration.bikeName}` : 'Bike profile (optional rulers)'}>
+      <Section title={settings.calibration.bikeName ? `Bike profile — ${settings.calibration.bikeName}` : 'Bike profile (rulers)'}>
         <label className="field-row">
           <span>Bike name</span>
           <input
@@ -392,7 +395,6 @@ export function SettingsDrawer(props: Props) {
           range={CALIBRATION_RANGES.tipsAheadCm}
           onCommit={(v) => setCal({ tipsAheadCm: v })}
         />
-        <Check label="Use the printed marker when it is seen" checked={settings.calibration.useMarker} onChange={(v) => setCal({ useMarker: v })} />
         <Check
           label="Keep clicked parts between sessions"
           checked={settings.calibration.keepBetweenSessions}
@@ -417,32 +419,31 @@ export function SettingsDrawer(props: Props) {
         />
       </Section>
 
-      <Section title="Calibration">
+      <Section title="Watts model (estimates)">
         <p className="hint">
-          Print the ArUco marker (DICT_4X4_50, id 0), measure its black square and tape it to the front of the bike facing
-          the camera. It is found automatically every session.
+          A camera measures frontal area, not drag. CdA of the target comes from you (a field test is best); other
+          positions are scaled from it by area.
         </p>
-        <div className="seg-row">
-          <label className="field-row">
-            Marker size
+        {(
+          [
+            ['cdaRef', 'CdA of the target', 'm²'],
+            ['massKg', 'Rider + bike', 'kg'],
+            ['rho', 'Air density', 'kg/m³'],
+            ['crr', 'Rolling resistance Crr', ''],
+            ['refSpeedKmh', 'Show watts at', 'km/h'],
+            ['refPowerW', 'Show speed at', 'W'],
+          ] as const
+        ).map(([key, label, unit]) => (
+          <label key={key} className="field-row">
+            <span>{label}</span>
             <NumberField
-              value={settings.markerSizeCm}
-              range={MEASUREMENT_RANGES.markerSizeCm}
-              onCommit={(v) => onChange({ markerSizeCm: v })}
+              value={settings.physics[key]}
+              range={PHYSICS_RANGES[key]}
+              onCommit={(v) => onChange({ physics: { ...settings.physics, [key]: v } as PhysicsSettings })}
             />
-            cm
+            {unit}
           </label>
-          <button className="btn" onClick={props.onPrintMarker}>
-            Print marker
-          </button>
-        </div>
-        <Slider
-          label="Smoothing (rolling median, s)"
-          value={settings.smoothingSeconds}
-          range={MEASUREMENT_RANGES.smoothingSeconds}
-          decimals={1}
-          onChange={(v) => onChange({ smoothingSeconds: v })}
-        />
+        ))}
       </Section>
 
       <Section title="Diagnostics">
@@ -474,6 +475,20 @@ export function SettingsDrawer(props: Props) {
         </dl>
       </Section>
 
+      </details>
+
+      <Section title="Help">
+        <ul className="tip-list">
+          {TIPS.map((t) => (
+            <li key={t}>{t}</li>
+          ))}
+        </ul>
+        <p className="keys">
+          <kbd>F</kbd> full screen <kbd>G</kbd> guides <kbd>M</kbd> mirror <kbd>B</kbd> background <kbd>R</kbd> area{' '}
+          <kbd>V</kbd> mask view <kbd>T</kbd> record target <kbd>P</kbd> break (or a clicker&apos;s next){' '}
+          <kbd>Esc</kbd> close
+        </p>
+      </Section>
       <Section title="Your data">
         <p className="hint with-icon">
           <Icon name="shield" /> Positions, sessions and settings are kept only in this browser. Nothing is sent anywhere: the app
@@ -517,18 +532,6 @@ export function SettingsDrawer(props: Props) {
         <p className="hint">One file with every position (silhouettes and snapshots), session and setting. Restoring adds to what is here.</p>
       </Section>
 
-      <Section title="Help">
-        <ul className="tip-list">
-          {TIPS.map((t) => (
-            <li key={t}>{t}</li>
-          ))}
-        </ul>
-        <p className="keys">
-          <kbd>F</kbd> full screen <kbd>G</kbd> guides <kbd>M</kbd> mirror <kbd>B</kbd> background <kbd>R</kbd> area{' '}
-          <kbd>V</kbd> mask view <kbd>T</kbd> record target <kbd>P</kbd> break (or a clicker&apos;s next){' '}
-          <kbd>Esc</kbd> close
-        </p>
-      </Section>
     </div>
   );
 }

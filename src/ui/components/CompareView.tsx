@@ -1,5 +1,6 @@
 import { useEffect, useRef, useState } from 'react';
 import { Icon } from './Icon';
+import { signedPercent } from '../../metrics/percent';
 import { comparePositions, type SavedPosition } from '../../storage/positions';
 import { formatArea, useObjectUrl } from './TargetSection';
 
@@ -12,6 +13,9 @@ interface Props {
   onClose: () => void;
 }
 
+
+/** Compared in pixels, every row shows pixels: a m² value beside them would not be what was compared. */
+const areaOn = (p: SavedPosition, basis: 'm2' | 'px') => formatArea(basis === 'm2' ? p : { ...p, areaM2: null });
 
 /** Saved positions sorted by area, plus a side-by-side before / after of any two. */
 export function CompareView({ positions, mirror, onClose }: Props) {
@@ -36,13 +40,12 @@ export function CompareView({ positions, mirror, onClose }: Props) {
         </header>
 
         <div className="compare-sides">
-          <Side title="Before" rows={rows} selected={beforeId} onSelect={setBeforeId} mirror={mirror} />
-          <Side title="After" rows={rows} selected={afterId} onSelect={setAfterId} mirror={mirror} />
+          <Side title="Before" rows={rows} basis={basis} selected={beforeId} onSelect={setBeforeId} mirror={mirror} />
+          <Side title="After" rows={rows} basis={basis} selected={afterId} onSelect={setAfterId} mirror={mirror} />
         </div>
         {change !== null && (
-          <p className={`compare-change ${change < 0 ? 'tone-good' : change > 0 ? 'tone-bad' : ''}`}>
-            After vs before: {change > 0 ? '+' : ''}
-            {(change * 100).toFixed(1)}% frontal area
+          <p className={`compare-change ${change < -0.0005 ? 'tone-good' : change >= 0.0005 ? 'tone-bad' : ''}`}>
+            After vs before: {signedPercent(change)} frontal area
           </p>
         )}
 
@@ -59,8 +62,8 @@ export function CompareView({ positions, mirror, onClose }: Props) {
             {rows.map((r, i) => (
               <tr key={r.position.id}>
                 <td>{i + 1}</td>
-                <td>{r.position.name}</td>
-                <td className="num">{formatArea(r.position)}</td>
+                <td dir="auto">{r.position.name}</td>
+                <td className="num">{areaOn(r.position, basis)}</td>
                 <td className="num">{i === 0 ? 'best' : `+${(r.deltaVsBest * 100).toFixed(1)}%`}</td>
               </tr>
             ))}
@@ -79,13 +82,14 @@ export function CompareView({ positions, mirror, onClose }: Props) {
 
 interface SideProps {
   title: string;
+  basis: 'm2' | 'px';
   rows: ReturnType<typeof comparePositions>['rows'];
   selected: string;
   onSelect: (id: string) => void;
   mirror: boolean;
 }
 
-function Side({ title, rows, selected, onSelect, mirror }: SideProps) {
+function Side({ title, rows, basis, selected, onSelect, mirror }: SideProps) {
   const row = rows.find((r) => r.position.id === selected);
   return (
     <div className="compare-side">
@@ -100,7 +104,7 @@ function Side({ title, rows, selected, onSelect, mirror }: SideProps) {
         </select>
       </div>
       {row && <SnapshotWithMask position={row.position} mirror={mirror} />}
-      {row && <span className="compare-area">{formatArea(row.position)}</span>}
+      {row && <span className="compare-area">{areaOn(row.position, basis)}</span>}
     </div>
   );
 }

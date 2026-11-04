@@ -44,12 +44,12 @@ describe('handCommand', () => {
   const fist = hand([false, false, false, false, false]);
   const sign = (gesture: string, score = 0.8): DetectedHand => ({ gesture, score, landmarks: fist });
 
-  it('reads both open hands as record, thumbs as start / stop', () => {
+  it('reads both open hands as record, thumb up as start; thumb down means nothing', () => {
     const palm: DetectedHand = { gesture: 'Open_Palm', score: 0.9, landmarks: open };
     expect(handCommand([palm, palm])).toBe('record');
     expect(handCommand([palm])).toBeNull();
     expect(handCommand([sign('Thumb_Up')])).toBe('start-session');
-    expect(handCommand([sign('Thumb_Down')])).toBe('stop-session');
+    expect(handCommand([sign('Thumb_Down')])).toBeNull();
     expect(handCommand([sign('Thumb_Up', 0.4)])).toBeNull();
     expect(handCommand([])).toBeNull();
   });
@@ -85,9 +85,9 @@ describe('GestureTrigger', () => {
     h.update(400, 'start-session');
     h.update(1000, null); // 600 ms without the sign: dropped
     expect(h.state().status).toBe('idle');
-    h.update(1100, 'stop-session'); // a new sign starts its own hold
-    expect(h.update(3000, 'stop-session')).toBeNull();
-    expect(h.update(4100, 'stop-session')).toBe('stop-session');
+    h.update(1100, 'record'); // a new sign starts its own hold
+    expect(h.update(3000, 'record')).toBeNull();
+    expect(h.update(4100, 'record')).toBe('record');
   });
 
   it('re-arms only after the hands were down for 1 s', () => {

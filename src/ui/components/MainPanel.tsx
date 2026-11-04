@@ -107,7 +107,7 @@ export function MainPanel(props: Props) {
             )}
           </Step>
 
-          <Step n={3} done={scale !== null && props.ruler === null} title="Calibrate (every session)">
+          <Step n={3} done={scale !== null && props.ruler === null} title="Marker (optional)">
             <CalibrationStatus {...props} />
           </Step>
 
@@ -171,9 +171,7 @@ function AreaMetric({ vision, metersPerPixel }: { vision: VisionStats | null; me
           {areaM2(vision.smoothedPx, metersPerPixel).toFixed(3)}
           <span className="stat-unit"> m²</span>
         </span>
-        <span className="stat-note">
-          now {areaM2(vision.silhouettePx, metersPerPixel).toFixed(3)} m² · {pxFormat.format(vision.smoothedPx)} px · median
-        </span>
+        <span className="stat-note">{pxFormat.format(vision.smoothedPx)} px · smoothed</span>
       </>
     );
   }
@@ -182,20 +180,13 @@ function AreaMetric({ vision, metersPerPixel }: { vision: VisionStats | null; me
       <span className="stat-label">Silhouette</span>
       <span className="stat-value">{vision ? pxFormat.format(vision.smoothedPx) : '–'}</span>
       <span className="stat-note">
-        {vision ? `pixels · ${(vision.coverage * 100).toFixed(1)}% of frame · calibrate for m²` : 'pixels'}
+        {vision ? `pixels · ${(vision.coverage * 100).toFixed(1)}% of the frame` : 'pixels'}
       </span>
     </>
   );
 }
 
 const KINDS: readonly ReferenceKind[] = ['bar', 'pads', 'wheel', 'gap', 'ruler'];
-const NEEDS: Record<ReferenceKind, string> = {
-  bar: 'Enter the base bar width in Settings → Bike profile first.',
-  wheel: 'Enter the tyre size in Settings → Bike profile first.',
-  gap: 'Enter the extension tips width in Settings → Bike profile first.',
-  pads: 'Enter the arm pads width in Settings → Bike profile first.',
-  ruler: '',
-};
 
 function CalibrationStatus(props: Props) {
   const { vision, ruler, available, references } = props;
@@ -251,6 +242,9 @@ function CalibrationStatus(props: Props) {
   const mm = (mPerPx: number) => `1 px = ${(mPerPx * 1000).toFixed(2)} mm`;
   const agree = cal !== null && cal.sources.length > 1;
   const drifted = marker !== null && marker.status !== 'searching' && Math.abs(marker.drift) > SCALE_DRIFT_WARNING;
+  // Bike rulers are an advanced option: only the ones with a length in Settings are offered.
+  const bikeKinds = KINDS.filter((k) => k !== 'ruler' && available[k]);
+  const anyBikeRuler = bikeKinds.length > 0;
 
   return (
     <>
@@ -259,9 +253,9 @@ function CalibrationStatus(props: Props) {
           <Icon name="check" /> {mm(cal.metersPerPixel)} · from {cal.sources.length} source{cal.sources.length > 1 ? 's' : ''}
         </p>
       ) : (
-        <p className="hint">Looking for the marker… or click a bike part / ruler below.</p>
+        <p className="hint">Looking for the marker… Without one the app works in % of your target.</p>
       )}
-      {vision && <p className="hint">{distanceText(vision.distance)}</p>}
+      {vision && anyBikeRuler && <p className="hint">{distanceText(vision.distance)}</p>}
       {cal && (
         <ul className="cal-sources">
           {cal.sources.map((s) => {
@@ -295,23 +289,22 @@ function CalibrationStatus(props: Props) {
         </p>
       )}
       <div className="cal-buttons">
-        {KINDS.map((kind) => (
-          <button
-            key={kind}
-            className="btn"
-            disabled={!available[kind]}
-            title={available[kind] ? REFERENCE_HELP[kind].click : NEEDS[kind]}
-            onClick={() => props.onStartReference(kind)}
-          >
-            {kind === 'ruler' ? 'Use a ruler' : `Click ${REFERENCE_LABELS[kind].toLowerCase()}`}
-            {references.some((r) => r.kind === kind) && <Icon name="check" />}
-          </button>
-        ))}
         <button className="btn" onClick={props.onRecalibrate}>
           Recalibrate
         </button>
+        {bikeKinds.map((kind) => (
+          <button key={kind} className="btn" title={REFERENCE_HELP[kind].click} onClick={() => props.onStartReference(kind)}>
+            {`Click ${REFERENCE_LABELS[kind].toLowerCase()}`}
+            {references.some((r) => r.kind === kind) && <Icon name="check" />}
+          </button>
+        ))}
+        {anyBikeRuler && (
+          <button className="btn" title={REFERENCE_HELP.ruler.click} onClick={() => props.onStartReference('ruler')}>
+            Use a ruler
+            {references.some((r) => r.kind === 'ruler') && <Icon name="check" />}
+          </button>
+        )}
       </div>
-      <p className="hint">Everything you set is combined; longer rulers count more. Changes in % within one session don&apos;t depend on calibration.</p>
     </>
   );
 }

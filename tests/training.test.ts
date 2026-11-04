@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import { cueDue, dominantZone, formatDuration, HoldTracker, MAX_STEP_MS, STRIP_MS, STRIP_STEP_MS } from '../src/metrics/holdTracker';
-import { NEW_BEST_MS, TrainingController, type TrainingFrame, type TrainingTarget } from '../src/metrics/training';
+import { ABSENT_DELTA, grownBy, NEW_BEST_MS, TrainingController, type TrainingFrame, type TrainingTarget } from '../src/metrics/training';
 import { steadiness, TargetRecorder, TARGET_RECORD_MS, type FrameSample } from '../src/metrics/targetRecorder';
 import { classifyDelta, targetDelta, ZoneClassifier, type TargetArea } from '../src/metrics/zones';
 import { countForeground } from '../src/vision/maskOps';
@@ -483,6 +483,25 @@ describe('upper-body basis', () => {
     expect(r.wholeDelta).toBeCloseTo((2150 - 2100) / 2100, 6);
   });
 
+  it('head dropped low with the legs lost from the mask: still there, and green', () => {
+    const c = new TrainingController(T);
+    c.setTarget(target);
+    const tucked = emptyMask(w, w);
+    fillRect(tucked, w, 30, 22, 70, 50); // head down into the arms, no legs: whole −47 %
+    const r = c.update(frame(0, tucked, 1120 * 100));
+    expect(r.wholeDelta!).toBeLessThan(ABSENT_DELTA);
+    expect(r.zone).toBe('green');
+  });
+
+  it('off the bike: only the bars stay above the line, so paused', () => {
+    const c = new TrainingController(T);
+    c.setTarget(target);
+    const bike = emptyMask(w, w);
+    fillRect(bike, w, 30, 46, 70, 50); // bars and stem: 160 px above the line
+    fillRect(bike, w, 45, 50, 55, 90);
+    expect(c.update(frame(0, bike, 560 * 100)).zone).toBeNull();
+  });
+
   it('a sideways shift towards the image right is the rider moving to their left', () => {
     const c = new TrainingController(T);
     c.setTarget(target);
@@ -626,5 +645,92 @@ describe('TrainingController matching', () => {
     expect(r.shape!.upPx).toBeCloseTo(0, 6);
     expect(r.shape!.widthPx).toBeCloseTo(0, 6);
     expect(r.shape!.sideRightPx!).toBeCloseTo(0, 6);
+  });
+});
+
+describe('limit lines', () => {
+  const lineMask = fillRect(emptyMask(100, 100), 100, 30, 30, 70, 70);
+  const lineTarget: TrainingTarget = {
+    areaPx: 1_600 * 164,
+    areaM2: null,
+    metersPerPixel: null,
+    cameraWidth: 1280,
+    cameraHeight: 720,
+    mask: lineMask,
+    maskWidth: 100,
+    maskHeight: 100,
+    markerCenter: { x: 640, y: 360 },
+    upper: null,
+  } as TrainingTarget;
+  const liveFrame = (t: number, marker: { x: number; y: number } | null): TrainingFrame => ({
+    t,
+    silhouette: lineMask,
+    maskWidth: 100,
+    maskHeight: 100,
+    cameraWidth: 1280,
+    cameraHeight: 720,
+    markerCenter: marker,
+    metersPerPixel: null,
+    smoothedPx: 1_600 * 164,
+    rawPx: 1_600 * 164,
+  } as unknown as TrainingFrame);
+  const linesController = () => {
+    const c = new TrainingController({ yellowAbove: 0.04, redAbove: 0.1 });
+    c.setTarget(lineTarget);
+    c.setShowLimits(true);
+    return c;
+  };
+  const copy = (c: TrainingController) => {
+    const l = c.limitMasks()!;
+    return { yellow: l.yellow.slice(), red: l.red.slice() };
+  };
+
+  it('stay where they were placed when the marker moves with the bike', () => {
+    const c = linesController();
+    c.update(liveFrame(0, { x: 640, y: 360 }));
+    const placed = copy(c);
+    c.update(liveFrame(100, { x: 760, y: 420 }));
+    expect(copy(c)).toEqual(placed);
+  });
+
+  it('place themselves by the marker once it is first seen, then stay', () => {
+    const c = linesController();
+    c.update(liveFrame(0, null));
+    const blind = copy(c);
+    c.update(liveFrame(100, { x: 700, y: 360 }));
+    const placed = copy(c);
+    expect(placed).not.toEqual(blind);
+    c.update(liveFrame(200, null));
+    expect(copy(c)).toEqual(placed);
+  });
+
+  it('move only when a limit changes, and start over with a new target', () => {
+    const c = linesController();
+    c.update(liveFrame(0, { x: 640, y: 360 }));
+    const placed = copy(c);
+    c.setThresholds({ yellowAbove: 0.2, redAbove: 0.4 });
+    c.update(liveFrame(100, { x: 640, y: 360 }));
+    expect(copy(c).yellow).not.toEqual(placed.yellow);
+    c.setTarget(lineTarget);
+    expect(c.limitMasks()).toBeNull();
+  });
+
+  it('grows the target by exactly the zone share of its area', () => {
+    const w = 400;
+    const m = fillRect(emptyMask(w, w), w, 100, 100, 300, 300); // 40,000 px
+    const out = emptyMask(w, w);
+    warpMask(m, w, w, grownBy(IDENTITY, { x: 200, y: 200 }, 0.1), out);
+    expect(countForeground(out) / 40_000).toBeCloseTo(1.1, 1);
+  });
+
+  it('grows from the bars line: nothing crosses below it', () => {
+    const w = 200;
+    const m = fillRect(emptyMask(w, w), w, 50, 40, 150, 100); // upper body ends at row 100
+    const out = emptyMask(w, w);
+    warpMask(m, w, w, grownBy(IDENTITY, { x: 100, y: 100 }, 0.2), out);
+    let below = 0;
+    for (let i = 101 * w; i < w * w; i++) below += out[i]!;
+    expect(below).toBe(0);
+    expect(countForeground(out)).toBeGreaterThan(countForeground(m));
   });
 });

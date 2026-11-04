@@ -3,7 +3,7 @@ import { Icon } from './Icon';
 import type { RecordedTarget, RecorderState } from '../../metrics/targetRecorder';
 import { TARGET_RECORD_MS } from '../../metrics/targetRecorder';
 import { KIND_LABELS, POSITION_KINDS, type PositionKind } from '../../metrics/positionKind';
-import type { DetectionSnapshot, SavedPosition } from '../../storage/positions';
+import { POSITION_NAME_MAX, type DetectionSnapshot, type SavedPosition } from '../../storage/positions';
 import { CELL_CSS } from '../zoneColor';
 
 const pxFormat = new Intl.NumberFormat('en-US', { maximumFractionDigits: 0 });
@@ -121,14 +121,14 @@ export function TargetSection(props: Props) {
         <button className="btn btn-primary btn-block" onClick={props.onRecord}>
           Record target (15 s) <kbd>T</kbd>
         </button>
-        {props.handsFree && <p className="hint">From the bike, hold for 3 s: both open hands = record a target, thumb up = start session, thumb down = stop.</p>}
+        {props.handsFree && <p className="hint">From the bike: both open hands for 3 s records a target.</p>}
       </>
     );
   }
 
   return (
     <section className="mp-section">
-      <h3 className="panel-title">Target position</h3>
+      <h3 className="panel-title">Target positions</h3>
       {body}
       {positions.length > 0 && (
         <ul className="positions">
@@ -149,10 +149,7 @@ export function TargetSection(props: Props) {
         <p className="hint">Get on the bike, get into your best aero position, then record it. The silhouette turns green while you hold it.</p>
       )}
       {activeId !== null && !pending && !positions.some((p) => p.kind !== 'aero') && (
-        <p className="hint">
-          Tip: also record your base bar and climbing positions (pick the kind when saving). They are recognised while
-          you ride and not counted against your aero time.
-        </p>
+        <p className="hint">Tip: also record a base bar and a climbing position, so they never count against your aero time.</p>
       )}
       <div className="seg-row">
         {positions.filter((p) => p.kind === 'aero').length >= 2 && (
@@ -259,6 +256,7 @@ function SaveForm({
             setTyped(true);
           }}
           aria-label="Position name"
+          maxLength={POSITION_NAME_MAX}
           autoFocus
         />
         <button className="btn btn-primary" type="submit">
@@ -311,7 +309,9 @@ function PositionRow({ position, active, mirror, yellowLimit, onSelect, onDelete
       >
         {url ? <img className={`thumb${mirror ? ' mirrored' : ''}`} src={url} alt="" /> : <span className="thumb" />}
         <span className="position-text">
-          <span className="position-name">{position.name}</span>
+          <span className="position-name" dir="auto" title={position.name}>
+            {position.name}
+          </span>
           <span className="hint position-meta">
             {formatArea(position)}
             {position.steadiness != null && (

@@ -4,14 +4,15 @@ export const GESTURE_HOLD_MS = 3000;
 export const GESTURE_GAP_MS = 450;
 /** After a command, hands must be down this long before the next one can start. */
 export const GESTURE_RELEASE_MS = 1000;
-/** Recognizer score that counts for "Open_Palm", "Thumb_Up" and "Thumb_Down". */
+/** Recognizer score that counts for "Open_Palm" and "Thumb_Up". */
 export const OPEN_PALM_SCORE = 0.6;
 
 /**
- * Commands given by hand from the bike: both hands open (10 fingers) = record a target,
- * thumb up = start a session, thumb down = stop it.
+ * Commands given by hand from the bike while setting up: both hands open (10 fingers) = record a
+ * target, thumb up = start the ride. Once the ride runs the hands are ignored (grabbing a bottle or
+ * waving must never change it), so there is no stop sign: Stop is a button.
  */
-export type HandCommand = 'record' | 'start-session' | 'stop-session';
+export type HandCommand = 'record' | 'start-session';
 
 export interface Landmark {
   x: number;
@@ -59,7 +60,6 @@ export function handCommand(hands: readonly DetectedHand[]): HandCommand | null 
   if (hands.filter(isOpenHand).length >= 2) return 'record';
   const sign = (name: string) => hands.some((h) => h.gesture === name && h.score >= OPEN_PALM_SCORE);
   if (sign('Thumb_Up')) return 'start-session';
-  if (sign('Thumb_Down')) return 'stop-session';
   return null;
 }
 

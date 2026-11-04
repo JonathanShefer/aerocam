@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { analyzeSession, SessionRecorder, sessionToCsv, slope, type SessionRow } from '../src/metrics/session';
+import { analyzeSession, SessionRecorder, sessionToCsv, slope, LEAD_MAX_S, STOP_TRIM_S, TAIL_MAX_S, timeBreakdown, trimToRiding, type SessionRow } from '../src/metrics/session';
 import type { Zone } from '../src/metrics/zones';
 
 /** Rows from (zone, delta, seconds) runs. */
@@ -15,14 +15,33 @@ describe('SessionRecorder', () => {
   it('keeps one row per second, the latest sample, and stops into a record', () => {
     const r = new SessionRecorder();
     r.start(1000, 1_700_000_000_000, 'pos-1', 'Aero 1');
-    r.add(1000, { areaPx: 1, metersPerPixel: null, delta: 0, zone: 'green' });
-    r.add(1500, { areaPx: 2, metersPerPixel: 0.002, delta: 0.01, zone: 'green' });
-    r.add(2100, { areaPx: 3, metersPerPixel: 0.002, delta: 0.03, zone: 'yellow' });
+    r.add(1000, { areaPx: 1, metersPerPixel: null, delta: 0, zone: 'green', kind: 'aero' });
+    r.add(1500, { areaPx: 2, metersPerPixel: 0.002, delta: 0.01, zone: 'green', kind: 'aero' });
+    r.add(2100, { areaPx: 3, metersPerPixel: 0.002, delta: 0.03, zone: 'yellow', kind: 'aero' });
     const rec = r.stop(3000, 's1')!;
     expect(rec.rows.map((x) => x.areaPx)).toEqual([2, 3]);
     expect(rec.rows[1]!.areaM2).toBeCloseTo(3 * 4e-6, 12);
     expect(rec).toMatchObject({ durationS: 2, targetName: 'Aero 1', metersPerPixel: 0.002, startedAt: 1_700_000_000_000 });
     expect(r.running).toBe(false);
+  });
+
+  it('leaves out the last seconds before Stop (getting off the bike)', () => {
+    const r = new SessionRecorder();
+    r.start(0, 0, null, null);
+    for (let t = 0; t < 30; t++) r.add(t * 1000 + 500, { areaPx: t, metersPerPixel: null, delta: 0, zone: 'green', kind: 'aero' });
+    const rec = r.stop(30_000, 's1', STOP_TRIM_S)!;
+    expect(rec.durationS).toBe(20);
+    expect(rec.rows).toHaveLength(20);
+    expect(rec.rows.at(-1)!.t).toBe(19);
+  });
+
+  it('a session shorter than the trim keeps nothing', () => {
+    const r = new SessionRecorder();
+    r.start(0, 0, null, null);
+    r.add(500, { areaPx: 1, metersPerPixel: null, delta: 0, zone: 'green' });
+    const rec = r.stop(5000, 's1', STOP_TRIM_S)!;
+    expect(rec.durationS).toBe(0);
+    expect(rec.rows).toEqual([]);
   });
 });
 
@@ -97,9 +116,9 @@ describe('SessionRecorder.snapshot', () => {
   it('copies the session so far without stopping it', () => {
     const r = new SessionRecorder();
     r.start(0, 1, null, null);
-    r.add(500, { areaPx: 1, metersPerPixel: null, delta: 0, zone: 'green' });
+    r.add(500, { areaPx: 1, metersPerPixel: null, delta: 0, zone: 'green', kind: 'aero' });
     const snap = r.snapshot(1000, 's1')!;
-    r.add(1500, { areaPx: 2, metersPerPixel: null, delta: 0, zone: 'green' });
+    r.add(1500, { areaPx: 2, metersPerPixel: null, delta: 0, zone: 'green', kind: 'aero' });
     expect(snap.inProgress).toBe(true);
     expect(snap.rows).toHaveLength(1);
     expect(r.running).toBe(true);
@@ -124,5 +143,47 @@ describe('sessionToCsv', () => {
     expect(csv).toBe(
       't_s,area_px,area_m2,delta_pct,zone,position,on_break,up_px,side_right_px,width_px\n0,100,0.4000,1.23,green,aero,0,,,\n1,0,,,paused,,1,,,\n',
     );
+  });
+});
+
+describe('timeBreakdown', () => {
+  it('puts every second of the session somewhere', () => {
+    const r = rows(['green', 0, 20], ['yellow', 0.05, 10], ['red', 0.2, 5], [null, 0, 15]);
+    r.slice(35, 40).forEach((row) => (row.kind = 'basebar'));
+    r.slice(40, 45).forEach((row) => (row.kind = 'climb'));
+    r.slice(45, 48).forEach((row) => (row.onBreak = true));
+    r.slice(48, 50).forEach((row) => (row.kind = null)); // paused, no position: off the bike
+    const b = timeBreakdown({ durationS: 55, rows: r });
+    expect(b.s).toEqual({ aero: 30, basebar: 5, climb: 5, out: 5, break: 3, away: 2, other: 5 });
+    expect(Object.values(b.s).reduce((x, y) => x + y)).toBe(55);
+  });
+
+  it('reads rows saved before positions were recognised', () => {
+    const b = timeBreakdown({ durationS: 3, rows: rows(['green', 0, 2], [null, 0, 1]) });
+    expect(b.s).toMatchObject({ aero: 2, away: 1 });
+  });
+});
+
+describe('trimToRiding', () => {
+  it('cuts the thumb-up start and getting off, and renumbers from 0', () => {
+    const r = rows(['red', 0.5, 2], ['green', 0, 30], [null, 0, 2], ['green', 0, 5], ['red', 0.3, 3], [null, 0, 4]);
+    const out = trimToRiding(r, 46);
+    expect(out.durationS).toBe(37);
+    expect(out.rows).toHaveLength(37);
+    expect(out.rows[0]).toMatchObject({ t: 0, zone: 'green' });
+    expect(out.rows.at(-1)).toMatchObject({ t: 36, zone: 'green' });
+    // The short pause in the middle stays.
+    expect(out.rows.filter((x) => x.zone === null)).toHaveLength(2);
+  });
+
+  it('never cuts more than the limits from each end', () => {
+    const r = rows(['red', 0.5, LEAD_MAX_S + 5], ['green', 0, 10], ['red', 0.5, TAIL_MAX_S + 5]);
+    const out = trimToRiding(r, r.length);
+    expect(out.durationS).toBe(r.length);
+    expect(out.rows[0]!.zone).toBe('red');
+  });
+
+  it('a session with no riding at all keeps nothing', () => {
+    expect(trimToRiding(rows(['red', 0.5, 5]), 5)).toEqual({ rows: [], durationS: 0 });
   });
 });

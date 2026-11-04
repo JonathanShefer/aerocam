@@ -1,21 +1,15 @@
-import { useState } from 'react';
+import { useMemo, useState } from 'react';
 import { Icon } from './Icon';
 import { formatDuration } from '../../metrics/holdTracker';
-import type { PositionKind } from '../../metrics/positionKind';
-import { analyzeSession, sessionToCsv, type SessionRecord } from '../../metrics/session';
+import { signedPercent } from '../../metrics/percent';
+import { analyzeSession, sessionToCsv, STOP_TRIM_S, timeBreakdown, type SessionRecord, type TimeUse } from '../../metrics/session';
 import { downloadFile } from '../../storage/sessions';
 import { CELL_CSS } from '../zoneColor';
 
 const pct = (x: number | null, digits = 0) => (x === null ? '–' : `${(x * 100).toFixed(digits)}%`);
 
 /** "12:00 · 2:30 · 0:40": time on the extensions, the base bar and climbing. */
-function positionSplit(k: Record<PositionKind, number>): string {
-  const total = k.aero + k.basebar + k.climb;
-  if (total === 0) return '–';
-  const part = (s: number) => `${formatDuration(s * 1000)} (${Math.round((100 * s) / total)}%)`;
-  return `${part(k.aero)} · ${part(k.basebar)} · ${part(k.climb)}`;
-}
-const signedPct = (x: number | null) => (x === null ? '–' : `${x > 0 ? '+' : ''}${(x * 100).toFixed(1)}%`);
+const signedPct = (x: number | null) => (x === null ? '–' : signedPercent(x));
 const dateLabel = (ms: number) =>
   new Date(ms).toLocaleString(undefined, { day: 'numeric', month: 'short', hour: '2-digit', minute: '2-digit' });
 
@@ -52,6 +46,9 @@ export function SessionSection({ running, elapsedS, hasTarget, sessionCount, onS
             Stop and analyse
           </button>
         </div>
+      ) : null}
+      {running ? (
+        <p className="hint">Hands are ignored while you ride. The last {STOP_TRIM_S} s before Stop (getting off the bike) are left out.</p>
       ) : (
         <>
           <button className="btn btn-primary btn-block" onClick={onStart} disabled={!hasTarget}>
@@ -117,6 +114,57 @@ function DeltaChart({ session }: { session: SessionRecord }) {
   );
 }
 
+const TIME_USE: { use: Exclude<TimeUse, 'aero'>; label: string; color: string }[] = [
+  { use: 'basebar', label: 'Base bar', color: CELL_CSS.basebar },
+  { use: 'climb', label: 'Climbing', color: CELL_CSS.climb },
+  { use: 'out', label: 'Out of the tuck (moving, sitting up)', color: CELL_CSS.red },
+  { use: 'break', label: 'Breaks', color: 'var(--muted)' },
+  { use: 'away', label: 'Off the bike / out of view', color: 'var(--hair)' },
+  { use: 'other', label: 'Other', color: 'var(--panel-edge)' },
+];
+
+/** The headline: how long the session was, how much of it in aero, and where the rest went. */
+function TimeUseView({ session }: { session: SessionRecord }) {
+  const b = timeBreakdown(session);
+  const share = (sec: number) => (b.totalS > 0 ? sec / b.totalS : 0);
+  const rest = TIME_USE.filter((t) => b.s[t.use] > 0);
+  return (
+    <section className="time-use">
+      <div className="time-use-head">
+        <div>
+          <span className="stat-label">Session</span>
+          <span className="time-use-big">{formatDuration(b.totalS * 1000)}</span>
+        </div>
+        <div>
+          <span className="stat-label">In aero</span>
+          <span className="time-use-big">
+            {formatDuration(b.s.aero * 1000)} <span className="time-use-pct">{pct(share(b.s.aero))}</span>
+          </span>
+        </div>
+      </div>
+      <div className="time-use-bar" role="img" aria-label="Where the session time went">
+        <span style={{ flexGrow: b.s.aero, background: CELL_CSS.green }} />
+        {rest.map((t) => (
+          <span key={t.use} style={{ flexGrow: b.s[t.use], background: t.color }} />
+        ))}
+      </div>
+      {rest.length > 0 && (
+        <ul className="time-use-list">
+          {rest.map((t) => (
+            <li key={t.use}>
+              <span className="time-use-dot" style={{ background: t.color }} aria-hidden />
+              <span className="time-use-label">{t.label}</span>
+              <span className="time-use-value">
+                {formatDuration(b.s[t.use] * 1000)} · {pct(share(b.s[t.use]))}
+              </span>
+            </li>
+          ))}
+        </ul>
+      )}
+    </section>
+  );
+}
+
 /** After a session: how long and how well the tuck was held. */
 export function SessionSummary({ session, onClose }: { session: SessionRecord; onClose: () => void }) {
   const a = analyzeSession(session.rows);
@@ -124,7 +172,6 @@ export function SessionSummary({ session, onClose }: { session: SessionRecord; o
   const stats: [string, string][] = [
     ['In position (not red)', `${formatDuration(a.inPosition * a.activeS * 1000)} · ${pct(a.inPosition)}`],
     ['Perfect aero (green, of aero time)', a.kindS.aero ? pct(a.perfectAero) : '–'],
-    ['Aero / base bar / climbing', positionSplit(a.kindS)],
     ['Breaks (not counted)', a.breaks === 0 ? 'none' : `${a.breaks} · ${formatDuration(a.breakS * 1000)}`],
     ['Score', a.score === null ? '–' : `${a.score}/100`],
     ['Time in green', `${formatDuration(a.green * a.activeS * 1000)} · ${pct(a.green)}`],
@@ -144,16 +191,16 @@ export function SessionSummary({ session, onClose }: { session: SessionRecord; o
     <div className="compare-backdrop" role="dialog" aria-label="Session summary">
       <div className="compare panel">
         <header className="drawer-head">
-          <h2>
-            Session · {dateLabel(session.startedAt)} · {formatDuration(session.durationS * 1000)}
-          </h2>
+          <h2>Session · {dateLabel(session.startedAt)}</h2>
           <button className="btn" onClick={onClose} aria-label="Close" title="Close (Esc)">
             <Icon name="close" />
           </button>
         </header>
+        <TimeUseView session={session} />
         <p className="hint">
-          Target: {session.targetName ?? 'none'} · counted {formatDuration(a.activeS * 1000)} (pauses left out)
+          Target: {session.targetName ?? 'none'} · in aero = on the extensions, green or yellow
         </p>
+        <h3 className="panel-title">Details</h3>
         <DeltaChart session={session} />
         <dl className="stat-list session-stats">
           {stats.map(([k, v]) => (
@@ -186,7 +233,8 @@ interface HistoryProps {
 /** All sessions, newest first, with the trend of time in green. */
 export function SessionHistory({ sessions, onOpen, onDelete, onClose }: HistoryProps) {
   const [confirmId, setConfirmId] = useState<string | null>(null);
-  const analysed = sessions.map((s) => ({ s, a: analyzeSession(s.rows) }));
+  // Every row of every session: not on each render (one click on delete re-renders this list).
+  const analysed = useMemo(() => sessions.map((s) => ({ s, a: analyzeSession(s.rows) })), [sessions]);
   const trend = [...analysed].reverse();
   const tw = 640;
   const th = 80;
@@ -237,7 +285,7 @@ export function SessionHistory({ sessions, onOpen, onDelete, onClose }: HistoryP
                     </span>
                   )}
                 </td>
-                <td>{s.targetName ?? '–'}</td>
+                <td dir="auto">{s.targetName ?? '–'}</td>
                 <td className="num">{formatDuration(s.durationS * 1000)}</td>
                 <td className="num">{pct(a.inPosition)}</td>
                 <td className="num">{pct(a.green)}</td>

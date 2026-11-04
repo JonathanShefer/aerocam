@@ -252,8 +252,10 @@ select:focus-visible {
   cursor: pointer;
 }
 
-.btn:hover {
-  background: var(--btn-hover);
+@media (hover: hover) and (pointer: fine) {
+  .btn:hover {
+    background: var(--btn-hover);
+  }
 }
 
 .btn-toggle.on {
@@ -271,8 +273,10 @@ select:focus-visible {
   font-size: 16px;
 }
 
-.btn-primary:hover {
-  background: var(--accent-hover);
+@media (hover: hover) and (pointer: fine) {
+  .btn-primary:hover {
+    background: var(--accent-hover);
+  }
 }
 
 kbd {
@@ -740,6 +744,46 @@ video.stage-layer {
   border-top: 1px solid var(--panel-edge);
 }
 
+/* Advanced settings: folded away; regular riders never need to open it. */
+.advanced {
+  border-top: 1px solid var(--panel-edge);
+}
+
+.advanced-summary {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  padding: 14px 0;
+  cursor: pointer;
+  list-style: none;
+}
+
+.advanced-summary::-webkit-details-marker {
+  display: none;
+}
+
+.advanced-title {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  font-size: 15px;
+  font-weight: 650;
+}
+
+.advanced-title::after {
+  content: '';
+  width: 7px;
+  height: 7px;
+  border-right: 2px solid currentColor;
+  border-bottom: 2px solid currentColor;
+  rotate: -45deg;
+  transition: rotate 200ms var(--ease-out);
+}
+
+.advanced[open] .advanced-title::after {
+  rotate: 45deg;
+}
+
 .drawer-section .panel-title {
   margin: 0;
   font-size: 12px;
@@ -1051,8 +1095,10 @@ video.stage-layer {
   cursor: pointer;
 }
 
-.position-main:hover {
-  background: var(--btn);
+@media (hover: hover) and (pointer: fine) {
+  .position-main:hover {
+    background: var(--btn);
+  }
 }
 
 .position.active .position-main {
@@ -1133,6 +1179,12 @@ video.stage-layer {
   display: flex;
   flex-direction: column;
   gap: 8px;
+  min-width: 0;
+}
+
+.compare-side .field {
+  min-width: 0;
+  width: 100%;
 }
 
 .compare-image {
@@ -1189,7 +1241,13 @@ video.stage-layer {
 
 @media (max-width: 700px) {
   .compare-sides {
-    grid-template-columns: 1fr;
+    grid-template-columns: minmax(0, 1fr);
+  }
+
+  /* Eight columns do not fit a phone: the table scrolls inside the panel, the page does not. */
+  .compare-table {
+    display: block;
+    overflow-x: auto;
   }
 }
 
@@ -1280,8 +1338,10 @@ video.stage-layer {
   color: #ffffff;
 }
 
-.btn-danger:hover {
-  background: var(--bad-ink);
+@media (hover: hover) and (pointer: fine) {
+  .btn-danger:hover {
+    background: var(--bad-ink);
+  }
 }
 
 /* Phase 5: sessions */
@@ -1312,6 +1372,83 @@ video.stage-layer {
 .chart-label {
   font-size: 11px;
   fill: var(--muted);
+}
+
+/* Session summary headline: session length, time in aero, where the rest went. */
+.time-use {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  margin: 4px 0 6px;
+}
+
+.time-use-head {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 12px 48px;
+}
+
+.time-use-head > div {
+  display: flex;
+  flex-direction: column;
+}
+
+.time-use-big {
+  font-size: clamp(34px, 5vw, 52px);
+  font-weight: 700;
+  letter-spacing: -0.03em;
+  font-variant-numeric: tabular-nums;
+  line-height: 1.05;
+}
+
+.time-use-pct {
+  font-size: 0.55em;
+  font-weight: 650;
+  color: var(--good-ink, var(--text-2));
+}
+
+.time-use-bar {
+  display: flex;
+  height: 12px;
+  border-radius: 999px;
+  overflow: hidden;
+  background: var(--hair);
+}
+
+.time-use-bar > span {
+  flex-basis: 0;
+}
+
+.time-use-list {
+  display: grid;
+  gap: 6px;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+  font-size: 15px;
+}
+
+.time-use-list li {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+}
+
+.time-use-dot {
+  width: 10px;
+  height: 10px;
+  border-radius: 50%;
+  flex: none;
+}
+
+.time-use-label {
+  flex: 1;
+  color: var(--text-2);
+}
+
+.time-use-value {
+  font-variant-numeric: tabular-nums;
+  font-weight: 600;
 }
 
 .session-stats {
@@ -1799,19 +1936,33 @@ input[type='range'] {
   right: calc(12px + var(--dock-w));
 }
 
+/* During a ride the dock carries Stop: red, so it is found at a glance from the floor. */
+.dock-btn.dock-stop {
+  background: var(--bad, #e5484d);
+  color: #fff;
+}
+
+@media (min-width: 901px) {
+  .app:has(.dock-stop) {
+    --dock-w: 316px;
+  }
+}
+
 /* Coach card: one instruction at a time, on the camera. */
 .coach {
   position: absolute;
   left: 50%;
   bottom: 42px;
   z-index: 4;
-  width: min(1180px, calc(100% - 32px));
+  width: min(1040px, calc(100% - 32px));
   translate: -50% 0;
-  padding: clamp(16px, 2.2vw, 30px) clamp(20px, 3vw, 40px) clamp(18px, 2.4vw, 34px);
+  padding: clamp(14px, 1.9vw, 26px) clamp(18px, 2.6vw, 34px) clamp(16px, 2vw, 28px);
   border-radius: clamp(24px, 2.6vw, 36px);
-  background: var(--overlay);
-  -webkit-backdrop-filter: var(--glass);
-  backdrop-filter: var(--glass);
+  /* Thin material: mostly see-through, the blur and saturation keep the text readable over the room. */
+  background: color-mix(in srgb, var(--overlay) 38%, transparent);
+  -webkit-backdrop-filter: blur(24px) saturate(190%);
+  backdrop-filter: blur(24px) saturate(190%);
+  text-shadow: 0 1px 12px rgba(0, 0, 0, 0.35);
   border: 1px solid var(--panel-edge);
   box-shadow: var(--shadow), var(--glass-edge);
   transform-origin: 50% 100%;
@@ -1893,7 +2044,7 @@ input[type='range'] {
   overflow: hidden;
   white-space: nowrap;
   text-overflow: ellipsis;
-  font-size: clamp(11px, 1.1vw, 16px);
+  font-size: clamp(12px, 1.25vw, 18px);
   font-weight: 600;
   letter-spacing: 0.01em;
   color: var(--muted);
@@ -1921,7 +2072,7 @@ input[type='range'] {
 
 .coach-title {
   margin: 0;
-  font-size: clamp(32px, 5.2vw, 76px);
+  font-size: clamp(32px, 5vw, 70px);
   font-weight: 700;
   line-height: 1.04;
   letter-spacing: -0.03em;
@@ -1931,7 +2082,7 @@ input[type='range'] {
 .coach-detail {
   margin: 0.5em 0 0;
   max-width: 48ch;
-  font-size: clamp(18px, 2.2vw, 32px);
+  font-size: clamp(19px, 2.2vw, 31px);
   line-height: 1.3;
   letter-spacing: -0.01em;
   color: var(--text-2);
@@ -1943,6 +2094,51 @@ input[type='range'] {
   flex-wrap: wrap;
   gap: 12px;
   margin-top: clamp(14px, 1.8vw, 26px);
+}
+
+/* Back / next between setup steps: quiet, beside the step bars. */
+.coach-nav {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  margin: 0 0 10px;
+}
+
+.coach-nav .coach-steps {
+  flex: 1;
+  margin: 0;
+}
+
+.coach-nav-btn {
+  flex: none;
+  width: 36px;
+  height: 36px;
+  display: inline-grid;
+  place-items: center;
+  border: 1px solid var(--panel-edge);
+  border-radius: 999px;
+  background: rgba(255, 255, 255, 0.08);
+  color: var(--text);
+  cursor: pointer;
+  transition:
+    background-color 160ms ease,
+    transform 160ms var(--ease-out),
+    opacity 160ms ease;
+}
+
+.coach-nav-btn:active {
+  transform: scale(0.94);
+}
+
+.coach-nav-btn:disabled {
+  opacity: 0.3;
+  cursor: default;
+}
+
+@media (hover: hover) and (pointer: fine) {
+  .coach-nav-btn:not(:disabled):hover {
+    background: var(--btn-hover);
+  }
 }
 
 .coach-btn {
@@ -1960,11 +2156,11 @@ input[type='range'] {
 }
 
 .coach[data-place='top'] .coach-title {
-  font-size: clamp(22px, 2.6vw, 34px);
+  font-size: clamp(24px, 2.9vw, 38px);
 }
 
 .coach[data-place='top'] .coach-detail {
-  font-size: clamp(15px, 1.4vw, 19px);
+  font-size: clamp(16px, 1.6vw, 21px);
 }
 
 .coach[data-place='top'] .coach-btn {
@@ -2328,5 +2524,123 @@ input[type='range'] {
 
   .hud-top {
     top: 64px;
+  }
+}
+
+/* Touch and small windows: iPad in any browser, Split View, phones. Capability queries, no device checks. */
+html {
+  -webkit-tap-highlight-color: transparent;
+  -webkit-text-size-adjust: 100%;
+}
+
+html,
+body {
+  overscroll-behavior: none;
+}
+
+#root {
+  height: 100dvh;
+}
+
+.app {
+  padding:
+    max(12px, env(safe-area-inset-top, 0px))
+    max(12px, env(safe-area-inset-right, 0px))
+    max(12px, env(safe-area-inset-bottom, 0px))
+    max(12px, env(safe-area-inset-left, 0px));
+}
+
+button,
+a,
+[role='button'] {
+  touch-action: manipulation;
+  -webkit-user-select: none;
+  user-select: none;
+  -webkit-touch-callout: none;
+}
+
+.btn:active {
+  transform: scale(0.97);
+}
+
+@media (pointer: coarse) {
+  /* Under 16 px iOS zooms the page on focus and stays zoomed. */
+  input,
+  select,
+  textarea {
+    font-size: 16px;
+  }
+
+  /* No keyboard, no shortcut hints. */
+  kbd {
+    display: none;
+  }
+}
+
+/* Too little room for the demo buttons as a column: one row that scrolls sideways. */
+@media (max-width: 700px), (max-height: 640px) {
+  .demo-controls {
+    top: 64px;
+    right: 12px;
+    transform: none;
+    flex-direction: row;
+    overflow-x: auto;
+    padding: 6px;
+    overscroll-behavior-x: contain;
+  }
+
+  .demo-controls .hint {
+    display: none;
+  }
+
+  .demo-controls .btn {
+    flex: none;
+    white-space: nowrap;
+  }
+}
+
+/* The sheet takes the whole width here, so there is nowhere for the dock to step to. */
+@media (max-width: 620px) {
+  .stage-area:has(~ .sheet:not([data-closing])) .dock {
+    translate: none;
+    opacity: 0;
+    pointer-events: none;
+  }
+
+  .coach-step-label {
+    display: none;
+  }
+
+  .coach-step[data-state='now'] .coach-step-label {
+    display: block;
+  }
+
+  .coach-step[data-state='now'] {
+    flex: 3;
+  }
+}
+
+@media (max-height: 640px) {
+  .coach {
+    bottom: 12px;
+    padding: 10px 16px 12px;
+    border-radius: 20px;
+  }
+
+  .coach-title {
+    font-size: clamp(20px, 7vh, 30px);
+  }
+
+  .coach-detail {
+    font-size: 15px;
+  }
+
+  .coach-actions {
+    margin-top: 8px;
+  }
+
+  .coach-steps,
+  .coach-nav {
+    margin-bottom: 6px;
   }
 }

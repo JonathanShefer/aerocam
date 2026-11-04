@@ -46,6 +46,39 @@ export interface SessionSample {
   shape?: { upPx: number; sideRightPx: number | null; widthPx: number } | null;
 }
 
+/**
+ * Stopping happens off the bike (climb off, walk to the laptop): the last seconds before Stop are
+ * left out so they never count as out of position.
+ */
+export const STOP_TRIM_S = 10;
+/**
+ * Beyond the fixed trim, the ride is cut to where the rider was riding: the thumb-up start (an arm
+ * in the air) before the first second in position, and getting off after the last one. Only this
+ * far in from each end, so a long slump in the middle of a ride is never cut.
+ */
+export const LEAD_MAX_S = 15;
+export const TAIL_MAX_S = 30;
+
+/** Riding = in the tuck (green / yellow), on the base bar or climbing. */
+const riding = (r: SessionRow) => {
+  const use = timeUseOf(r);
+  return use === 'aero' || use === 'basebar' || use === 'climb';
+};
+
+/** Rows cut to the riding part near the ends, renumbered from 0; and the new length in s. */
+export function trimToRiding(rows: readonly SessionRow[], durationS: number): { rows: SessionRow[]; durationS: number } {
+  const first = rows.findIndex(riding);
+  if (first < 0) return { rows: [], durationS: 0 };
+  let last = rows.length - 1;
+  while (last > first && !riding(rows[last]!)) last--;
+  const startS = rows[first]!.t <= LEAD_MAX_S ? rows[first]!.t : 0;
+  const endS = durationS - rows[last]!.t - 1 <= TAIL_MAX_S ? rows[last]!.t + 1 : durationS;
+  return {
+    rows: rows.filter((r) => r.t >= startS && r.t < endS).map((r) => ({ ...r, t: r.t - startS })),
+    durationS: endS - startS,
+  };
+}
+
 /** Keeps one row per second: the latest sample seen in each second. */
 export class SessionRecorder {
   private startMs: number | null = null;
@@ -98,9 +131,13 @@ export class SessionRecorder {
     return { ...this.record(nowMs, id), rows: [...this.rows], inProgress: true };
   }
 
-  stop(nowMs: number, id: string): SessionRecord | null {
+  /** Ends the session: the last `trimS` seconds (getting off the bike) are dropped, then cut to the riding part. */
+  stop(nowMs: number, id: string, trimS = 0): SessionRecord | null {
     if (this.startMs === null) return null;
-    const record = this.record(nowMs, id);
+    const endMs = Math.max(this.startMs, nowMs - trimS * 1000);
+    const endS = (endMs - this.startMs) / 1000;
+    const kept = this.record(endMs, id);
+    const record = { ...kept, ...trimToRiding(this.rows.filter((r) => r.t < endS), kept.durationS) };
     this.startMs = null;
     this.rows = [];
     return record;
@@ -248,6 +285,42 @@ export function analyzeSession(rows: readonly SessionRow[]): SessionAnalysis {
     score: n ? Math.round((100 * (count('green') + 0.5 * count('yellow'))) / n) : null,
     movement: { up: direction((r) => r.upPx), side: direction((r) => r.sidePx), width: direction((r) => r.widthPx) },
   };
+}
+
+/** Where each second of a session went, for the summary's headline. */
+export type TimeUse = 'aero' | 'basebar' | 'climb' | 'out' | 'break' | 'away' | 'other';
+
+export interface TimeBreakdown {
+  /** Whole session, s (as saved: the trimmed end is not part of it). */
+  totalS: number;
+  /** Seconds per use; they add up to totalS. */
+  s: Record<TimeUse, number>;
+}
+
+/**
+ * aero = on the extensions in position (green or yellow); out = on the extensions but red (moving,
+ * sitting up); away = paused with no position (off the bike, out of view); other = anything not
+ * recognised, including seconds with no row at all.
+ */
+export function timeUseOf(r: SessionRow): TimeUse {
+  if (r.onBreak) return 'break';
+  const kind = kindOf(r);
+  if (kind === 'basebar' || kind === 'climb') return kind;
+  if (kind === 'aero') {
+    if (r.zone === 'green' || r.zone === 'yellow') return 'aero';
+    if (r.zone === 'red') return 'out';
+    return 'other';
+  }
+  return r.zone === null ? 'away' : 'other';
+}
+
+export function timeBreakdown(session: Pick<SessionRecord, 'durationS' | 'rows'>): TimeBreakdown {
+  const s: Record<TimeUse, number> = { aero: 0, basebar: 0, climb: 0, out: 0, break: 0, away: 0, other: 0 };
+  for (const r of session.rows) s[timeUseOf(r)]++;
+  const counted = session.rows.length;
+  const totalS = Math.max(session.durationS, counted);
+  s.other += totalS - counted;
+  return { totalS, s };
 }
 
 /** CSV with a header row; empty cells for missing values. */

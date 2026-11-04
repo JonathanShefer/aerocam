@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { guideStep, GUIDE_STEPS, type GuideInput } from '../src/ui/guideFlow';
+import { guideStep, GUIDE_STEPS, revisitStep, shownStep, stepBack, stepForward, type GuideInput } from '../src/ui/guideFlow';
 
 const start: GuideInput = {
   background: 'none',
@@ -56,5 +56,40 @@ describe('guideStep', () => {
 
   it('leaves the camera clear while a session runs', () => {
     expect(guideStep({ ...start, background: 'ready', barConfirmed: true, mounted: true, calibrated: true, targetName: 'Aero 1', sessionRunning: true })).toBeNull();
+  });
+});
+
+describe('going back and forward', () => {
+  const atTarget: GuideInput = { ...start, background: 'ready', barConfirmed: true, mounted: true, calibrated: true };
+
+  it('goes back one step at a time, with a button that redoes it', () => {
+    const current = guideStep(atTarget)!;
+    expect(current.step).toBe('target');
+    expect(stepBack(current)).toBe('calibrate');
+    const back = shownStep(current, 'bar', atTarget)!;
+    expect(back).toMatchObject({ step: 'bar', action: 'confirm-bar', revisit: true });
+    expect(stepBack(back)).toBe('clear');
+    expect(revisitStep('clear', atTarget).action).toBe('capture');
+    expect(revisitStep('mount', atTarget).action).toBe('retune');
+    expect(revisitStep('calibrate', atTarget).action).toBe('recalibrate');
+    expect(stepBack(guideStep(start)!)).toBeNull();
+  });
+
+  it('forward walks back to the current step', () => {
+    const current = guideStep(atTarget)!;
+    expect(stepForward('bar', current)).toBe('mount');
+    expect(stepForward('calibrate', current)).toBeNull();
+  });
+
+  it('back from Ride offers a new target', () => {
+    const current = guideStep({ ...atTarget, targetName: 'Aero 1' })!;
+    expect(current.step).toBe('ride');
+    expect(shownStep(current, stepBack(current), atTarget)?.action).toBe('record');
+  });
+
+  it('a step not behind the current one shows the current step', () => {
+    const current = guideStep({ ...start, background: 'ready' })!;
+    expect(shownStep(current, 'target', start)).toBe(current);
+    expect(shownStep(null, 'clear', start)).toBeNull();
   });
 });

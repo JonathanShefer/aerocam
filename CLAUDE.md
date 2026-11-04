@@ -555,3 +555,54 @@ warning level, background adaptation over a long ride, Settings → Your data �
   commit, push.
 - **Source backup:** private repo https://github.com/JonathanShefer/aerocam (`origin`, all branches pushed
   2026-11-03). Push after each commit the user confirms. Reference media and MediaPipe files are git-ignored.
+
+## 7n. Simpler settings, safe rides (2026-11-03, not committed / not bike-checked)
+
+- **No CdA for now (user decision):** the goal is holding a pre-set aero position, judged in % of the target.
+  Record the target again each session; m² / CdA / bike rulers are advanced options only.
+- Settings: basic = Camera, Calibration (marker only), Hand signs and sounds; everything else (zones and recognition,
+  display, detection + smoothing, bike profile, watts, diagnostics) folds under **Advanced**; Help, then Your data last.
+  The theme picker is gone: the app always uses Indigo Dusk (`APP_THEME`).
+- Coach card: thin glass (38 % tint, blur 24 px), a bit smaller; **Back / Next** buttons (`stepBack`, `stepForward`,
+  `revisitStep`, `shownStep` in `guideFlow.ts`): an earlier step shows again with a button that redoes it
+  (capture again, check the bar line, tune again, calibrate again, record a new target).
+- **During a ride nothing from the camera acts:** the hand detector is not run, hand commands are ignored, keys B and T
+  do nothing. There is no thumb-down stop any more. Stop = red Stop in the dock (or Positions → Stop); the last
+  `STOP_TRIM_S` = 10 s before Stop are left out of the session.
+- Positions sheet: bike-ruler buttons only for lengths filled in under Advanced; camera distance text only then.
+- Session summary headline (`timeBreakdown` in `metrics/session.ts`, tested): session length and time **in aero**
+  (extensions, green or yellow) with its % of the session, a stacked bar, then where the rest went — base bar,
+  climbing, out of the tuck (red), breaks, off the bike / out of view (paused), other. Details and chart below.
+- First real ride (44 s CSV) showed: thumb-up start read +50 % red, getting off started before the 10 s cut, and a
+  head dropped low lost the legs from the mask (whole −60 %) → paused / grey. Fixes: `trimToRiding` cuts to the first /
+  last second riding (≤ `LEAD_MAX_S` 15 s / `TAIL_MAX_S` 30 s from each end); presence also holds while the **upper
+  body** is there (`upperPresent` in `training.ts`), so only the bars left above the line = off the bike.
+- **Limit lines** (Settings → Green, yellow and red, `training.showLimitLines`, off by default): the target outline
+  grown by √(1 + limit) around the bars-line centre (`growthAnchor`, `grownBy`), drawn dashed yellow / red, 1 px.
+  They are placed once per target and stay fixed while riding (no per-frame work, 2026-11-04); only moving a limit redraws them.
+  Moving the % sliders moves them live.
+
+## 7o. Skills pass 2 (2026-11-04, not committed / not bike-checked)
+
+- **Bug fixed:** `listSessions` used `.map(parseSession)`, so the array index became `maxRows` and any session with more
+  rows than its index was hidden from history and left out of backups (since 4213457; the records stayed in IndexedDB).
+  Now `parseStoredSessions`, tested in `tests/storedSessions.test.ts`.
+- Intro page: kept the concept, removed eyebrows / mono / 01–04 / hairlines / glow, says what AeroCam is on the first
+  screen, % vs target instead of m² / CdA (§7n), demo button in the hero, phone crop shows the rider, solid bar over the
+  content, reduced-motion page no longer hides text, fewer per-frame style writes, smoke stops off-screen, still grain.
+  Zones sit under the camera example. A "lift your head" slider was tried and removed (user).
+- taste-skill's inspector needs Node 22; `node --experimental-websocket` runs it on Node 20. Its reports go to
+  `.taste-skill/` (git-ignored). Remaining FAILs are defended: the hero's gradient is a photo scrim; "empty screens" are
+  full-bleed photos it does not count. Indigo and frosted glass stay on purpose (user decisions, §6a).
+- App: `signedPercent` (no "-0.0%"), Compare shows one unit, position names capped at 60 (`POSITION_NAME_MAX`), history
+  analysis memoised, tables scroll inside the panel on a phone.
+
+## 7p. iPad and any window size (2026-11-04)
+
+- Checked headless (no window on the user's screen): Chrome at 13 sizes from 320 px Split View to 2560 px, plus WebKit
+  26 through Playwright (kept in a temp folder, not a dependency). No page overflow; models load in WebKit. No Xcode here,
+  so no iOS Simulator; **real iPad not checked**: camera, touch feel, Add to Home Screen.
+- Touch layer at the end of `styles.css`: hover gated by capability, 16 px inputs on coarse pointers, no kbd hints, safe
+  areas, `100dvh`, demo buttons as a scrolling row in small windows, the dock hides under a full-width sheet. Full screen
+  button only where the browser supports it. Guide text no longer names keys.
+- Widget plan: `design/aerocam-widget-plan.pdf` (results, gaps, tests still to run). The site says "your browser".

@@ -13,6 +13,8 @@ const SILHOUETTE = rgba(52, 211, 153, 150);
 const NEUTRAL = rgba(186, 198, 214, 120);
 const WHY = rgba(220, 20, 40, 235);
 const OUTLINE = rgba(255, 255, 255, 230);
+const YELLOW_LINE = rgba(250, 204, 21, 255);
+const RED_LINE = rgba(239, 68, 68, 255);
 const BACKGROUND_ONLY = rgba(56, 189, 248, 160);
 const PERSON_ONLY = rgba(232, 121, 249, 160);
 const OUTSIDE_ROI = rgba(0, 0, 0, 120);
@@ -27,6 +29,8 @@ export interface TrainingPaint {
   fill: number | null;
   why: Mask | null;
   outline: Mask | null;
+  /** Where yellow and red start, drawn dashed. */
+  limits?: { yellow: Mask; red: Mask } | null;
   /** Bars line (row): above it is judged (upper body); below it the legs are left unpainted. */
   splitRow?: number | null;
 }
@@ -43,6 +47,7 @@ export function paintMasks(
 ): void {
   const fill = training.fill ?? NEUTRAL;
   const { why, outline } = training;
+  const limits = training.limits ?? null;
   const { width, height, silhouetteMask, backgroundMask, personMask } = frame;
   const split = training.splitRow;
   const lastPaintedRow = split === null || split === undefined ? height : Math.round(split);
@@ -62,6 +67,9 @@ export function paintMasks(
         case 'silhouette':
           if (legs) out[i] = CLEAR;
           else if (outline?.[i]) out[i] = OUTLINE;
+          // Dashes 6 px on, 4 off, 1 px thick.
+          else if (limits && (x + y) % 10 < 6 && limits.red[i]) out[i] = RED_LINE;
+          else if (limits && (x + y) % 10 < 6 && limits.yellow[i]) out[i] = YELLOW_LINE;
           else if (why?.[i]) out[i] = WHY;
           else out[i] = silhouetteMask[i] ? fill : CLEAR;
           break;
@@ -81,3 +89,4 @@ export function paintMasks(
     }
   }
 }
+

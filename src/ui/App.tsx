@@ -7,7 +7,7 @@ import { markerPrintPage } from '../calibration/markerPrint';
 import { depthFactor, REFERENCE_HELP, REFERENCE_LABELS, wheelDiameterMm, type Reference, type ReferenceKind } from '../calibration/combine';
 import { TARGET_RECORD_MS, type RecordedTarget } from '../metrics/targetRecorder';
 import { TrainingController } from '../metrics/training';
-import { SessionRecorder, type SessionRecord } from '../metrics/session';
+import { SessionRecorder, STOP_TRIM_S, type SessionRecord } from '../metrics/session';
 import { deleteSession, downloadFile, listSessions, saveSession } from '../storage/sessions';
 import { buildBackup, MAX_BACKUP_BYTES, parseBackup, restoreBackup } from '../storage/backup';
 import { ensurePersistentStorage, type PersistState } from '../storage/persist';
@@ -19,7 +19,7 @@ import { Icon } from './components/Icon';
 import { CoachCard } from './components/CoachCard';
 import { FocusOverlay, type Focus } from './components/FocusOverlay';
 import { Sheet } from './components/Sheet';
-import { guideStep, type GuideAction } from './guideFlow';
+import { guideStep, shownStep, stepBack, stepForward, type GuideAction, type GuideInput, type GuideStepId } from './guideFlow';
 import { usePresence } from './usePresence';
 import { CameraProblemView } from './components/CameraProblemView';
 import { DemoControls } from './components/DemoControls';
@@ -48,12 +48,12 @@ const DEMO_MOUNT_DELAY_MS = 2500;
 const BACKGROUND_COUNTDOWN_S = 10;
 /** Proposed base bar line when no marker is in view (share of the frame height). */
 const DEFAULT_BAR_V = 0.55;
+const APP_THEME = 'indigo';
 /** Longest exit transition of the coach card (styles.css). */
 const COACH_EXIT_MS = 320;
 const HAND_COMMAND_LABELS: Record<HandCommand, string> = {
   record: 'Record a target',
-  'start-session': 'Start session',
-  'stop-session': 'Stop session',
+  'start-session': 'Start the ride',
 };
 /** Seconds to get the ruler into the rider's plane before the frame freezes. */
 const RULER_COUNTDOWN_S = 5;
@@ -119,6 +119,8 @@ export function App({ start = null }: { start?: StartChoice | null }) {
   /** Where the line sits while the rider checks it (null = not moved yet). */
   const [barDraftV, setBarDraftV] = useState<number | null>(null);
   const [calibrationSkipped, setCalibrationSkipped] = useState(false);
+  /** A setup step the rider went back to with the coach card's Back (null = the current step). */
+  const [revisit, setRevisit] = useState<GuideStepId | null>(null);
   // Calibration is per session: none of this is saved; every app start calibrates again.
   const [calibrationEpoch, setCalibrationEpoch] = useState(0);
   const [ruler, setRuler] = useState<RulerStep | null>(null);
@@ -134,6 +136,8 @@ export function App({ start = null }: { start?: StartChoice | null }) {
   const [compareOpen, setCompareOpen] = useState(false);
   const [recorder] = useState(() => new SessionRecorder());
   const [sessionRunning, setSessionRunning] = useState(false);
+  const sessionRunningRef = useRef(false);
+  sessionRunningRef.current = sessionRunning;
   const [sessions, setSessions] = useState<SessionRecord[]>([]);
   const [summary, setSummary] = useState<SessionRecord | null>(null);
   const [historyOpen, setHistoryOpen] = useState(false);
@@ -157,9 +161,10 @@ export function App({ start = null }: { start?: StartChoice | null }) {
   statsRef.current = stats;
 
   // Color theme: CSS tokens keyed on <html data-aero-theme> (not data-theme: hosts like claude.ai set that one).
+  // One look for everyone (user decision 2026-11-03): the theme is no longer picked in Settings.
   useEffect(() => {
-    document.documentElement.dataset.aeroTheme = settings.theme;
-  }, [settings.theme]);
+    document.documentElement.dataset.aeroTheme = APP_THEME;
+  }, []);
 
   // Ask the browser to keep positions and sessions even when the disk runs low.
   useEffect(() => void ensurePersistentStorage().then(setPersist), []);
@@ -220,6 +225,7 @@ export function App({ start = null }: { start?: StartChoice | null }) {
   );
   useEffect(() => training.setThresholds(zoneThresholds(settings.training)), [training, settings.training]);
   useEffect(() => training.setZoneBasis(settings.training.zoneBasis), [training, settings.training.zoneBasis]);
+  useEffect(() => training.setShowLimits(settings.training.showLimitLines), [training, settings.training.showLimitLines]);
   useEffect(() => training.setSmoothing(settings.smoothingSeconds * 1000), [training, settings.smoothingSeconds]);
   // A target id whose position is gone (deleted elsewhere) is cleared once the list is loaded.
   useEffect(() => {
@@ -561,10 +567,10 @@ export function App({ start = null }: { start?: StartChoice | null }) {
       if (key === 'f') toggleFullscreen();
       else if (key === 'g') updateSettings({ showGuides: !s.showGuides });
       else if (key === 'm') updateSettings({ mirror: !s.mirror });
-      else if (key === 'b') startBackgroundCountdown();
+      else if (key === 'b' && !sessionRunningRef.current) startBackgroundCountdown();
       else if (key === 'r') setRoiEditing((on) => !on);
       else if (key === 'v') updateSettings({ maskView: nextMaskView(s.maskView) });
-      else if (key === 't') startTargetRecording();
+      else if (key === 't' && !sessionRunningRef.current) startTargetRecording();
       // P, or PageDown from a presentation clicker held on the bars.
       else if (key === 'p' || e.key === 'PageDown') training.setBreak(!training.isOnBreak);
       else return;
@@ -604,6 +610,7 @@ export function App({ start = null }: { start?: StartChoice | null }) {
     sessionIdRef.current = `ses-${Date.now().toString(36)}`;
     recorder.start(performance.now(), Date.now(), activeTarget?.id ?? null, activeTarget?.name ?? null);
     training.resetHold();
+    setRevisit(null);
     setSessionRunning(true);
   };
   // Autosave: a closed lid, a crash or a reload mid-ride keeps all but the last half minute.
@@ -616,8 +623,9 @@ export function App({ start = null }: { start?: StartChoice | null }) {
     }, SESSION_AUTOSAVE_MS);
     return () => window.clearInterval(timer);
   }, [sessionRunning, recorder, failed, queueSessionWrite]);
+  // Stop is pressed off the bike: the last seconds (climbing off, walking over) are left out.
   const stopSession = () => {
-    const record = recorder.stop(performance.now(), sessionIdRef.current ?? `ses-${Date.now().toString(36)}`);
+    const record = recorder.stop(performance.now(), sessionIdRef.current ?? `ses-${Date.now().toString(36)}`, STOP_TRIM_S);
     sessionIdRef.current = null;
     setSessionRunning(false);
     if (!record) return;
@@ -626,15 +634,14 @@ export function App({ start = null }: { start?: StartChoice | null }) {
       .then(reloadSessions)
       .catch(failed('save the session'));
   };
-  // Hand signs from the bike: open hands record a target, thumb up starts a session (clocks reset), thumb down stops it.
+  // Hand signs from the bike, setup only: open hands record a target, thumb up starts the ride (clocks reset).
+  // During a ride the detector is not even run (gestureArmed), and nothing here acts either.
   const onHandCommand = (command: HandCommand) => {
+    if (sessionRunning || busyRef.current) return;
     if (command === 'record') recordByHand();
-    else if (command === 'start-session' && !sessionRunning && !busyRef.current) {
+    else if (command === 'start-session') {
       goBeep();
       startSession();
-    } else if (command === 'stop-session' && sessionRunning) {
-      doneBeep();
-      stopSession();
     }
   };
 
@@ -684,6 +691,8 @@ export function App({ start = null }: { start?: StartChoice | null }) {
     ruler !== null ||
     pendingTarget !== null;
   busyRef.current = busy;
+  // A running ride is never changed by what the camera sees: no hand signs at all.
+  const gestureArmed = !busy && !sessionRunning;
   const gesture = vision?.gesture ?? null;
 
   const cameraOptions = [...cameras, { deviceId: DEMO_CAMERA_ID, label: DEMO_CAMERA_LABEL }];
@@ -699,9 +708,9 @@ export function App({ start = null }: { start?: StartChoice | null }) {
           ? 'ready'
           : 'none';
   const tuningPhase = vision?.tuning.phase ?? 'idle';
-  const guide =
+  const guideInput: GuideInput | null =
     status === 'live' && vision
-      ? guideStep({
+      ? {
           background: backgroundPhase,
           barConfirmed,
           mounted: tuningPhase === 'tuned' || (tuningPhase === 'idle' && backgroundPhase === 'ready'),
@@ -714,8 +723,10 @@ export function App({ start = null }: { start?: StartChoice | null }) {
           recording: targetCountdown !== null || recordingNow,
           sessionRunning,
           handSigns: gestureStart && handStatus === 'ready',
-        })
+        }
       : null;
+  const currentGuide = guideInput ? guideStep(guideInput) : null;
+  const guide = guideInput ? shownStep(currentGuide, revisit, guideInput) : null;
   const markerTopV = vision?.markerTopV ?? null;
   const barEditing = guide?.step === 'bar';
   const barShownV = barDraftV ?? markerTopV ?? DEFAULT_BAR_V;
@@ -725,13 +736,33 @@ export function App({ start = null }: { start?: StartChoice | null }) {
     setBarConfirmed(true);
     setBarDraftV(null);
   };
+  const recalibrate = () => {
+    setReferences([]);
+    if (cal.keepBetweenSessions) updateSettings({ calibration: { ...cal, saved: [] } });
+    setCalibrationEpoch((n) => n + 1);
+  };
   const onGuideAction = (action: GuideAction) => {
+    // Redoing a step hands the guide back to the app's state, which walks on from there.
+    setRevisit(null);
     if (action === 'capture') startBackgroundCountdown();
     else if (action === 'confirm-bar') confirmBar();
     else if (action === 'skip-calibration') setCalibrationSkipped(true);
     else if (action === 'record') startTargetRecording();
     else if (action === 'start-session') startSession();
+    else if (action === 'retune') returnToAuto();
+    else if (action === 'recalibrate') {
+      setCalibrationSkipped(false);
+      recalibrate();
+    }
   };
+  const goToStep = (id: GuideStepId | null) => {
+    setRevisit(id);
+    // Back on the base bar check starts from the line in use, not from the marker.
+    if (id === 'bar') setBarDraftV(barLineV);
+  };
+  const guideBack = guide ? stepBack(guide) : null;
+  const onGuideBack = guideBack === null ? null : () => goToStep(guideBack);
+  const onGuideNext = guide?.revisit && revisit !== null && currentGuide ? () => goToStep(stepForward(revisit, currentGuide)) : null;
   // The one thing to watch in the middle of the camera, if any.
   const targetRec = vision?.training.recorder;
   const focus: Focus | null =
@@ -794,10 +825,11 @@ export function App({ start = null }: { start?: StartChoice | null }) {
               fillOpacity={settings.training.fillOpacity}
               showWhy={settings.training.showWhy}
               showTargetOutline={settings.training.showTargetOutline}
+              showLimitLines={settings.training.showLimitLines}
               zoneBasis={settings.training.zoneBasis}
               onRecorded={onRecorded}
               handDetector={handDetector}
-              gestureArmed={!busy}
+              gestureArmed={gestureArmed}
               onGesture={onHandCommand}
               barLineV={barLineV}
               barEdit={barEditing ? { v: barShownV, onChange: setBarDraftV } : null}
@@ -821,6 +853,12 @@ export function App({ start = null }: { start?: StartChoice | null }) {
             </div>
           )}
           <nav className="dock" aria-label="App">
+            {sessionRunning && (
+              <button className="dock-btn dock-stop" onClick={stopSession} title={`Stop the ride (the last ${STOP_TRIM_S} s are left out)`}>
+                <Icon name="stop" size={16} />
+                <span>Stop</span>
+              </button>
+            )}
             <button
               className={`dock-btn${sheet === 'positions' ? ' on' : ''}`}
               aria-pressed={sheet === 'positions'}
@@ -830,10 +868,12 @@ export function App({ start = null }: { start?: StartChoice | null }) {
               <Icon name="target" size={18} />
               <span>Positions</span>
             </button>
-            <button className={`dock-btn${isFullscreen ? ' on' : ''}`} aria-pressed={isFullscreen} onClick={toggleFullscreen} title="Full screen (F)">
-              <Icon name={isFullscreen ? 'shrink' : 'expand'} size={18} />
-              <span className="visually-hidden">Full screen</span>
-            </button>
+            {document.fullscreenEnabled && (
+              <button className={`dock-btn${isFullscreen ? ' on' : ''}`} aria-pressed={isFullscreen} onClick={toggleFullscreen} title="Full screen (F)">
+                <Icon name={isFullscreen ? 'shrink' : 'expand'} size={18} />
+                <span className="visually-hidden">Full screen</span>
+              </button>
+            )}
             <button
               className={`dock-btn${settingsOpen ? ' on' : ''}`}
               aria-pressed={settingsOpen}
@@ -850,6 +890,8 @@ export function App({ start = null }: { start?: StartChoice | null }) {
               view={shownGuide}
               closing={coach.closing}
               onAction={onGuideAction}
+              onBack={onGuideBack}
+              onNext={onGuideNext}
               secondary={
                 shownGuide.step === 'bar' && barDraftV !== null && markerTopV !== null
                   ? { label: 'Back to the marker', onClick: () => setBarDraftV(null) }
@@ -935,11 +977,7 @@ export function App({ start = null }: { start?: StartChoice | null }) {
               onCancelRuler={() => setRuler(null)}
               onRulerLength={setRulerLength}
               onRemoveReference={(i) => setReferences(references.filter((_, j) => j !== i))}
-              onRecalibrate={() => {
-                setReferences([]);
-                if (cal.keepBetweenSessions) updateSettings({ calibration: { ...cal, saved: [] } });
-                setCalibrationEpoch((n) => n + 1);
-              }}
+              onRecalibrate={recalibrate}
             />
         </Sheet>
         <Sheet open={sheet === 'settings'} title="Settings" onClose={() => setSheet(null)}>

@@ -15,7 +15,15 @@ export const GUIDE_STEPS: readonly { id: GuideStepId; label: string }[] = [
 ];
 
 /** The one button the coach card offers (keyboard / hand sign alternatives are named in the text). */
-export type GuideAction = 'capture' | 'confirm-bar' | 'skip-calibration' | 'record' | 'start-session';
+export type GuideAction =
+  | 'capture'
+  | 'confirm-bar'
+  | 'skip-calibration'
+  | 'record'
+  | 'start-session'
+  /** Redo a step the rider went back to. */
+  | 'retune'
+  | 'recalibrate';
 
 export interface GuideInput {
   /** Background plate: none yet, counting down to capture, capturing / checking empty, ready. */
@@ -49,6 +57,8 @@ export interface GuideView {
   title: string;
   detail: string;
   action: GuideAction | null;
+  /** Shown again because the rider went back to it (Back), not because it is the next thing to do. */
+  revisit?: boolean;
 }
 
 function view(step: GuideStepId, title: string, detail: string, action: GuideAction | null = null): GuideView {
@@ -60,7 +70,7 @@ export function guideStep(s: GuideInput): GuideView | null {
   if (s.background !== 'ready') {
     if (s.background === 'capturing') return view('clear', 'Stay out of view', 'Capturing the empty room…');
     if (s.background === 'countdown') return view('clear', 'Step out of view', 'The empty room is captured when the count ends.');
-    return view('clear', 'Take the bike off and step out of view', 'Then capture the empty room — 10 s countdown. Key B.', 'capture');
+    return view('clear', 'Take the bike off and step out of view', 'Then capture the empty room — 10 s countdown.', 'capture');
   }
   if (!s.barConfirmed) {
     return view(
@@ -92,7 +102,7 @@ export function guideStep(s: GuideInput): GuideView | null {
     return view(
       'target',
       'Get into your best aero position',
-      signs ? 'Show both open hands for 3 s → 3, 2, 1 → 15 s recording. Or key T.' : 'Then record it — 15 s. Key T.',
+      signs ? 'Show both open hands for 3 s → 3, 2, 1 → 15 s recording.' : 'Then record it — 15 s.',
       'record',
     );
   }
@@ -101,9 +111,53 @@ export function guideStep(s: GuideInput): GuideView | null {
     return view(
       'ride',
       signs ? 'Thumb up for 3 s to start' : 'Ready to ride',
-      `Target: ${s.targetName}${scale}. ${signs ? 'Thumb down for 3 s stops the session.' : 'Start the session when you are in position.'}`,
+      `Target: ${s.targetName}${scale}. ${signs ? 'Once riding, hands are ignored; stop with the Stop button.' : 'Start the ride when you are in position.'}`,
       'start-session',
     );
   }
   return null;
+}
+
+const indexOf = (id: GuideStepId) => GUIDE_STEPS.findIndex((st) => st.id === id);
+
+/**
+ * An earlier step shown again after Back, with the button that redoes it. Pressing it hands the
+ * guide back to the app's state, which then walks forward from there as usual.
+ */
+export function revisitStep(id: GuideStepId, s: GuideInput): GuideView {
+  const redo = (title: string, detail: string, action: GuideAction): GuideView => ({ ...view(id, title, detail, action), revisit: true });
+  switch (id) {
+    case 'clear':
+      return redo('Capture the empty room again', 'Take the bike off and step out of view — 10 s countdown. The base bar line is checked again after.', 'capture');
+    case 'bar':
+      return redo('Is the line on your base bar?', 'Drag the line to the top of the base bar. Everything below it is ignored.', 'confirm-bar');
+    case 'mount':
+      return redo('Tune to you again', 'Sit on the bike and pedal in your aero position; the app tunes itself again.', 'retune');
+    case 'calibrate':
+      return redo(
+        s.markerSeen ? 'Read the marker again' : 'Show the marker to the camera',
+        'Starts the calibration over. Without a marker the app works in pixels.',
+        'recalibrate',
+      );
+    case 'target':
+    case 'ride':
+      return redo('Record a new target', s.handSigns ? 'Show both open hands for 3 s, or press the button.' : 'Get into your best aero position, then record — 15 s. Key T.', 'record');
+  }
+}
+
+/** The step Back goes to from what is shown, or null on the first step. */
+export function stepBack(shown: GuideView): GuideStepId | null {
+  return shown.index > 0 ? GUIDE_STEPS[shown.index - 1]!.id : null;
+}
+
+/** The step Next goes to while going back; null = back to the current step. */
+export function stepForward(revisit: GuideStepId, current: GuideView): GuideStepId | null {
+  const next = indexOf(revisit) + 1;
+  return next < current.index ? GUIDE_STEPS[next]!.id : null;
+}
+
+/** What the card shows: the step the rider went back to, if it is still behind the current one. */
+export function shownStep(current: GuideView | null, revisit: GuideStepId | null, s: GuideInput): GuideView | null {
+  if (!current || revisit === null || indexOf(revisit) >= current.index) return current;
+  return revisitStep(revisit, s);
 }

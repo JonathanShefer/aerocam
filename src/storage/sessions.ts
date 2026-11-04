@@ -53,9 +53,13 @@ export function parseSession(v: unknown, maxRows = Infinity): SessionRecord | nu
 
 /** All sessions, newest first. */
 export async function listSessions(): Promise<SessionRecord[]> {
-  const raw = await runOn<unknown[]>(SESSIONS_STORE, 'readonly', (s) => s.getAll());
+  return parseStoredSessions(await runOn<unknown[]>(SESSIONS_STORE, 'readonly', (s) => s.getAll()));
+}
+
+/** Newest first. Called one by one: `.map(parseSession)` would pass the array index as `maxRows`. */
+export function parseStoredSessions(raw: readonly unknown[]): SessionRecord[] {
   return raw
-    .map(parseSession)
+    .map((v) => parseSession(v))
     .filter((s): s is SessionRecord => s !== null)
     .sort((a, b) => b.startedAt - a.startedAt);
 }

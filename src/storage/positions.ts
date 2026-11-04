@@ -25,6 +25,9 @@ export function detectionDiffers(a: DetectionSnapshot, b: DetectionSnapshot): bo
   );
 }
 
+/** Longest name the form takes; a longer one from a backup file is cut when read. */
+export const POSITION_NAME_MAX = 60;
+
 /** A saved target position. Stored only in this browser's IndexedDB. */
 export interface SavedPosition {
   id: string;
@@ -131,7 +134,7 @@ export function parsePosition(v: unknown): SavedPosition | null {
   const kind = (POSITION_KINDS as readonly unknown[]).includes(v['kind']) ? (v['kind'] as PositionKind) : 'aero';
   return {
     id,
-    name,
+    name: name.slice(0, POSITION_NAME_MAX),
     kind,
     createdAt,
     areaPx,

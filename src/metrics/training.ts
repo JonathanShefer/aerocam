@@ -93,6 +93,15 @@ export class TrainingController {
   private readonly recorder = new TargetRecorder();
   private why: Mask | null = null;
   private outline: Mask | null = null;
+  /** Where yellow and red start: the target outline grown by each limit, fixed once placed (see drawLimitLines). */
+  private limitLines: { yellow: Mask; red: Mask } | null = null;
+  private limitAlign: Alignment | null = null;
+  private limitAlignByMarker = false;
+  /** Limits and size the lines were drawn for; anything else redraws them. */
+  private limitLinesFor = '';
+  private showLimits = false;
+  /** Point the target grows from for the limit lines (target mask px): bars line centre, else the centroid. */
+  private growFrom: Point = { x: 0, y: 0 };
   private last: TrainingReading = {
     delta: null,
     zone: null,
@@ -170,9 +179,13 @@ export class TrainingController {
     this.zones.reset();
     this.belowMs = 0;
     for (const m of [this.upperArea, this.headHeight, this.upperWidth, this.centerX]) m.reset();
+    this.limitLines = null;
+    this.limitAlign = null;
+    this.limitAlignByMarker = false;
     if (target) {
       this.targetOutline = new Uint8Array(target.mask.length);
       maskOutline(target.mask, target.maskWidth, target.maskHeight, this.targetOutline);
+      this.growFrom = growthAnchor(target);
     } else {
       this.targetOutline = null;
     }
@@ -254,7 +267,11 @@ export class TrainingController {
       }
       // The smoothed area lags ~1.5 s when the rider leaves; the raw frame stops the clocks at once.
       const raw = targetDelta(f.areaPx, f.metersPerPixel, f.cameraWidth, f.cameraHeight, target);
-      const present = wholeDelta !== null && wholeDelta > ABSENT_DELTA && raw !== null && raw.delta > ABSENT_DELTA;
+      const wholePresent = wholeDelta !== null && wholeDelta > ABSENT_DELTA && raw !== null && raw.delta > ABSENT_DELTA;
+      // The whole silhouette can lose the legs and bike for a moment (head dropped low, mask split in
+      // two): while the upper body is still there the rider is too. Off the bike it is only the bars.
+      const upperPresent = basis === 'upper' && delta !== null && delta.delta > ABSENT_DELTA;
+      const present = wholePresent || upperPresent;
       if (delta && present && !this.recorder.isRecording) {
         zone = this.zones.classify(delta.delta, this.thresholds);
         const better = delta.delta < -this.thresholds.yellowAbove && delta.delta > -NEW_BEST_MAX_DROP;
@@ -313,6 +330,17 @@ export class TrainingController {
   /** "Why" pixels of the last frame (live outside target), or null without a matching target. */
   whyMask(): Mask | null {
     return this.why;
+  }
+
+  /** Draw the yellow / red limit lines. */
+  setShowLimits(on: boolean): void {
+    this.showLimits = on;
+    if (!on) this.limitLines = null;
+  }
+
+  /** Dashed-line masks where yellow and red start, or null when off / no matching target. */
+  limitMasks(): { yellow: Mask; red: Mask } | null {
+    return this.limitLines;
   }
 
   /** Target outline aligned to the live frame, or null. */
@@ -374,6 +402,7 @@ export class TrainingController {
     if (target.maskWidth !== f.maskWidth || target.maskHeight !== f.maskHeight || !this.targetOutline) {
       this.why = null;
       this.outline = null;
+      this.limitLines = null;
       return 0;
     }
     const n = f.maskWidth * f.maskHeight;
@@ -381,6 +410,64 @@ export class TrainingController {
     if (!this.outline || this.outline.length !== n) this.outline = new Uint8Array(n);
     const align = alignByMarker(target.markerCenter, f.markerCenter, target.metersPerPixel, f.metersPerPixel, f.maskWidth / f.cameraWidth);
     warpMask(this.targetOutline, f.maskWidth, f.maskHeight, align, this.outline);
+    if (this.showLimits) this.drawLimitLines(f, target, align);
     return excessOverTarget(f.silhouette, target.mask, f.maskWidth, f.maskHeight, align, this.why);
   }
+
+  /**
+   * The lines stay where they were placed, however the rider or bike moves: placed once per target (again only
+   * when the marker is first seen) and redrawn only when a limit changes. Nothing per frame.
+   */
+  private drawLimitLines(f: TrainingFrame, target: TrainingTarget, align: Alignment): void {
+    const byMarker = target.markerCenter !== null && f.markerCenter !== null;
+    if (!this.limitAlign || (byMarker && !this.limitAlignByMarker)) {
+      this.limitAlign = align;
+      this.limitAlignByMarker = byMarker;
+      this.limitLinesFor = '';
+    }
+    const n = f.maskWidth * f.maskHeight;
+    const drawnFor = `${this.thresholds.yellowAbove}/${this.thresholds.redAbove}/${n}`;
+    if (this.limitLines && this.limitLinesFor === drawnFor) return;
+    this.limitLines = { yellow: new Uint8Array(n), red: new Uint8Array(n) };
+    this.limitLinesFor = drawnFor;
+    const { maskWidth: w, maskHeight: h } = f;
+    warpMask(this.targetOutline!, w, h, grownBy(this.limitAlign, this.growFrom, this.thresholds.yellowAbove), this.limitLines.yellow);
+    warpMask(this.targetOutline!, w, h, grownBy(this.limitAlign, this.growFrom, this.thresholds.redAbove), this.limitLines.red);
+  }
+}
+
+/**
+ * Upper body: it grows from the middle of the bars line (head up, elbows out), so the part above the
+ * line stays above it. Whole silhouette: from its centroid.
+ */
+export function growthAnchor(target: TrainingTarget): Point {
+  if (target.upper && target.upper.centerXPx !== null) {
+    return { x: (target.upper.centerXPx * target.maskWidth) / target.cameraWidth, y: target.upper.splitRow };
+  }
+  let sx = 0;
+  let sy = 0;
+  let count = 0;
+  for (let y = 0; y < target.maskHeight; y++) {
+    for (let x = 0; x < target.maskWidth; x++) {
+      if (target.mask[y * target.maskWidth + x]) {
+        sx += x;
+        sy += y;
+        count++;
+      }
+    }
+  }
+  return count ? { x: sx / count, y: sy / count } : { x: target.maskWidth / 2, y: target.maskHeight / 2 };
+}
+
+/**
+ * The alignment of the target grown by `share` of its area (0.04 = +4 %) around `anchor`, then
+ * mapped by `align`: lengths grow by √(1 + share), so the area grows by exactly that share.
+ */
+export function grownBy(align: Alignment, anchor: Point, share: number): Alignment {
+  const k = Math.sqrt(1 + share);
+  return {
+    scale: align.scale * k,
+    dx: align.dx + align.scale * (1 - k) * anchor.x,
+    dy: align.dy + align.scale * (1 - k) * anchor.y,
+  };
 }

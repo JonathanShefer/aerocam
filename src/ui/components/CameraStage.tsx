@@ -105,6 +105,7 @@ interface Props {
   fillOpacity: number;
   showWhy: boolean;
   showTargetOutline: boolean;
+  showLimitLines: boolean;
   zoneBasis: 'upper' | 'whole';
   /** A target recording finished: its data plus a JPEG of the frame. */
   onRecorded: (rec: RecordedTarget, snapshot: Blob | null) => void;
@@ -323,6 +324,7 @@ export function CameraStage(props: Props) {
           fill,
           why: fill !== null && p.showWhy && reading.zone !== null && reading.zone !== 'green' ? training.whyMask() : null,
           outline: fill !== null && p.showTargetOutline ? training.outlineMask() : null,
+          limits: fill !== null && p.showLimitLines ? training.limitMasks() : null,
           splitRow: barRow,
         });
         maskCtx.putImageData(image, 0, 0);

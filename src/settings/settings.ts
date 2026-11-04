@@ -49,6 +49,8 @@ export interface TrainingSettings {
   showWhy: boolean;
   /** Thin outline of the target silhouette. */
   showTargetOutline: boolean;
+  /** Dashed lines on the video where the yellow and the red zone start (the target grown by each limit). */
+  showLimitLines: boolean;
   /** Beep after N seconds out of green. */
   cueSound: boolean;
   /** Short spoken cue (on-device voice only). */
@@ -283,6 +285,7 @@ export const DEFAULT_TRAINING: Readonly<TrainingSettings> = Object.freeze({
   fillOpacity: 0.6,
   showWhy: true,
   showTargetOutline: true,
+  showLimitLines: false,
   cueSound: false,
   cueVoice: false,
   cueAfterSeconds: 5,
@@ -388,7 +391,7 @@ function parseTraining(value: unknown): TrainingSettings {
     const { min, max } = TRAINING_RANGES[key];
     if (typeof v === 'number' && Number.isFinite(v) && v >= min && v <= max) t[key] = v;
   }
-  for (const key of ['showWhy', 'showTargetOutline', 'cueSound', 'cueVoice', 'gestureStart', 'countdownBeeps', 'detectPositions', 'baseBarRed'] as const) {
+  for (const key of ['showWhy', 'showTargetOutline', 'showLimitLines', 'cueSound', 'cueVoice', 'gestureStart', 'countdownBeeps', 'detectPositions', 'baseBarRed'] as const) {
     const v = value[key];
     if (typeof v === 'boolean') t[key] = v;
   }
