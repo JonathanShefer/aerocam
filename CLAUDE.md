@@ -606,3 +606,4 @@ warning level, background adaptation over a long ride, Settings â†’ Your data â†
   areas, `100dvh`, demo buttons as a scrolling row in small windows, the dock hides under a full-width sheet. Full screen
   button only where the browser supports it. Guide text no longer names keys.
 - Widget plan: `design/aerocam-widget-plan.pdf` (results, gaps, tests still to run). The site says "your browser".
+- All versions match as of 2026-11-04: `main`, the public site and the private demo artifact. The demo page is written by hand from `dist-demo/index.html` (`aerocam.html` links the hashed JS / CSS); only those two files change between publishes.
