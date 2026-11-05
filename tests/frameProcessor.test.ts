@@ -68,17 +68,6 @@ describe('FrameProcessor', () => {
     expect(out.silhouettePx).toBe(0);
   });
 
-  it("keeps using the AI's last answer on frames it skipped", () => {
-    const { processor, t } = withPlate();
-    let now = t;
-    for (let i = 0; i < 40 && processor.status().sceneMustBeEmpty; i++) processor.process(frame(empty(), (now += 33)));
-    const person = { confidence: new Float32Array(4).fill(1), width: 2, height: 2 };
-    expect(processor.process(frame(empty(), (now += 33), person)).personMask).not.toBeNull();
-    expect(processor.process(frame(empty(), (now += 33), 'previous')).personMask).not.toBeNull();
-    expect(processor.process(frame(empty(), (now += 33), null)).personMask).toBeNull();
-    expect(processor.process(frame(empty(), (now += 33), 'previous')).personMask).toBeNull();
-  });
-
   it('drops the plate when the frame size changes', () => {
     const { processor } = withPlate();
     const small = { x0: 0, y0: 0, x1: 80, y1: 45 };

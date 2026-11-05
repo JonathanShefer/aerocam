@@ -627,11 +627,19 @@ warning level, background adaptation over a long ride, Settings → Your data �
   "record it again" note. Morphology rows by runs, one flood for the largest blob, cube root table: same results, less time.
 - Demo rider (960 × 540): processed 30.0 fps = camera, screen 60, no slow frames, page 408 ms/s, worker path 18 ms. Head up reads
   +3.1 cm (true ≈ 3.1; was 2.9). Edge on a known shape: 0.56 → 0.18 camera px colour only, 1.02 → 0.78 with the AI mask.
-- **Step 3, colour decides the edge:** the AI mask is eroded by `PERSON_INSET_PX` (8 reference px) before the union, so near its edge
-  only colour counts, and deeper in it still fills kit that matches the background. Swept on hard scenes: 8 is the balance (AI spilling
-  14 px past the rider: 18.2 → 0.51 px; matching kit on a shoulder: 0.49 px).
-- **Step 4, fewer AI runs:** while riding the AI runs every 3rd frame (`AI_EVERY_FRAMES`); `person: 'previous'` reuses its last answer.
-  Every frame during setup. Demo rider: processed 29.5 fps = camera, page 256 ms/s (713 at the start), worker path 11.6 ms.
+- **Steps 3 and 4 were reversed after the first real-camera run (2026-11-05, user's rule: accuracy comes first).** Trimming the AI mask to colour's
+  edge cut hair and beard and dropped coverage to 66 % with kit close to the background; running the AI every 3rd frame went too.
+  Live, the MediaPipe mask follows hair, beard, hands and fingers very well, and it is what fails least.
+- **The rule now:** the AI mask is the person, whole, every frame, interpolated before the threshold. Colour only adds what touches them, and
+  only in `riderZone` below the top 20 % of the person-to-bottom span. Beside-rider colour above 0.8 × the person (`MAX_COLOUR_BESIDE_RIDER`) means the
+  room changed: colour is left out for that frame (`colourIgnored`). Exposure and white balance are medians over the picture without the person.
+- The MacBook camera moves exposure and white balance when someone walks in: the whole room read as foreground before these changes.
+- Real-camera run: a visible Chrome started with `open -na "Google Chrome" --args --remote-debugging-port=… --use-fake-ui-for-media-stream` gets frames
+  (headless started from this app gets a stream with no frames). The user steps out on a spoken cue (`say`). Debug view: green both, blue colour only, pink AI only.
+- Close to a laptop the rider fills the frame: processed 23.6 fps, 49 ms at 1280 × 720. Not measured on the bike. A colour ghost beside the shoulder stayed
+  in that run; probably the rider in the empty-room picture, not proven.
+- Bug found with the real camera: a target's `upper.splitRow` is in its own mask rows, so targets saved at 640 × 360 put the base bar line at half height on the 1280-wide mask. `measureUpper` now converts by mask height.
+- Base bar line rule (user: there is not always a marker): marker on both target and live frame → the saved line moved with the marker; otherwise the line set now wins, and the saved one is only the last fallback. A marker that disappears leaves the line where it was. Checked end to end on synthetic cameras with and without a marker.
 - `tests/edgeAccuracy.test.ts` holds the limits: a change may beat them, never lose to them. Real AI errors and real camera noise
   are still unknown; if kit gets notched at the edge on the bike, lower `PERSON_INSET_PX`.
 

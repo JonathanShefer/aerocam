@@ -628,6 +628,57 @@ describe('TrainingController matching', () => {
     expect(r.shape!.widthPx).toBeCloseTo(0, 6);
   });
 
+  describe('bars line with and without the marker', () => {
+    const pose = fillRect(fillRect(emptyMask(100, 100), 100, 40, 40, 60, 50), 100, 45, 50, 55, 90);
+    const saved = { splitRow: 50, areaPx: 200 * 92.16, areaM2: null, headHeightPx: 72, widthPx: 256, centerXPx: 49.5 * 12.8 };
+    const run = (targetMarker: { x: number; y: number } | null, liveMarker: { x: number; y: number } | null, liveLine: number | null) => {
+      const c = new TrainingController(T);
+      c.setTarget({ ...target, metersPerPixel: 0.002, markerCenter: targetMarker, upper: saved });
+      c.update({ ...sample(0, 600 * 92.16, pose, { markerCenter: liveMarker, splitRow: liveLine }), smoothedPx: 600 * 92.16 });
+      return c.splitRow();
+    };
+    const marker = { x: 640, y: 500 };
+
+    it('marker on both sides: the saved line, moved with the marker', () => {
+      // The marker sits 72 camera px lower now: 10 mask rows.
+      expect(run(marker, { x: 640, y: 572 }, 40)).toBeCloseTo(60, 6);
+    });
+
+    it('no marker: the line the rider set stays, the saved one cannot be placed', () => {
+      expect(run(null, null, 62)).toBe(62);
+    });
+
+    it('marker only when the target was saved: the line the rider set stays', () => {
+      expect(run(marker, null, 62)).toBe(62);
+    });
+
+    it('marker only now: its live line stays', () => {
+      expect(run(null, marker, 62)).toBe(62);
+    });
+
+    it('no marker and no line set: falls back to the saved line', () => {
+      expect(run(null, null, null)).toBe(50);
+    });
+  });
+
+  it('keeps the bars line in place for a target saved at another mask size', () => {
+    const c = new TrainingController(T);
+    const pose = fillRect(fillRect(emptyMask(100, 100), 100, 40, 40, 60, 50), 100, 45, 50, 55, 90);
+    // Saved on a mask half as tall: row 25 there is row 50 here.
+    c.setTarget({
+      ...target,
+      mask: emptyMask(50, 50),
+      maskWidth: 50,
+      maskHeight: 50,
+      metersPerPixel: 0.002,
+      markerCenter: { x: 640, y: 500 },
+      upper: { splitRow: 25, areaPx: 200 * 92.16, areaM2: null, headHeightPx: 72, widthPx: 256, centerXPx: 49.5 * 12.8 },
+    });
+    const r = c.update({ ...sample(0, 600 * 92.16, pose), smoothedPx: 600 * 92.16 });
+    expect(c.splitRow()).toBeCloseTo(50, 6);
+    expect(r.shape!.upPx).toBeCloseTo(0, 6);
+  });
+
   it('scales a target from another session: camera 1.5× closer reads no head or width change', () => {
     // Saved: head 10 rows (72 camera px) above the bars, 20 columns wide (256 px), at 2 mm/px.
     const c = new TrainingController(T);

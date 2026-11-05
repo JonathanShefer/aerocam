@@ -5,6 +5,7 @@ import {
   PLATE_FRAMES,
   type BackgroundState,
   type FrameInput,
+  type PersonConfidence,
   type PipelineParams,
   type ProcessedFrame,
   type ProcessorStatus,
@@ -20,8 +21,8 @@ export type { BackgroundState, PipelineParams } from './frameProcessor';
 export const PROCESSING_WIDTH = 1280;
 /** Grabbing the next frame overlaps the worker's work on the last one, but the delay stays short. */
 const MAX_IN_FLIGHT = 2;
-/** While riding the AI only says where the rider is, which changes slowly, so it can skip frames. */
-const AI_EVERY_FRAMES = 3;
+/** The AI model gets the frame at this width. */
+const AI_INPUT_WIDTH = 640;
 
 export interface VisionTimings {
   grabMs: number;
@@ -64,6 +65,8 @@ export class VisionPipeline {
 
   private readonly canvas: HTMLCanvasElement;
   private readonly ctx: CanvasRenderingContext2D;
+  private readonly aiCanvas: HTMLCanvasElement;
+  private readonly aiCtx: CanvasRenderingContext2D;
   private segmenter: PersonSegmenter | null = null;
   private worker: Worker | null = null;
   /** Runs the pixel work on this thread once the worker has failed. */
@@ -72,13 +75,17 @@ export class VisionPipeline {
   private inFlight: FrameInFlight[] = [];
   private status: ProcessorStatus = new FrameProcessor().status();
   private tuningResult: TuningCandidate | null = null;
-  private framesSinceAi = 0;
 
   constructor() {
     this.canvas = document.createElement('canvas');
     const ctx = this.canvas.getContext('2d', { willReadFrequently: true });
     if (!ctx) throw new Error('2D canvas not available');
     this.ctx = ctx;
+    this.aiCanvas = document.createElement('canvas');
+    this.aiCanvas.width = AI_INPUT_WIDTH;
+    const aiCtx = this.aiCanvas.getContext('2d');
+    if (!aiCtx) throw new Error('2D canvas not available');
+    this.aiCtx = aiCtx;
   }
 
   setSegmenter(segmenter: PersonSegmenter | null): void {
@@ -126,24 +133,25 @@ export class VisionPipeline {
       this.canvas.width = boxW;
       this.canvas.height = boxH;
     }
+    const aiHeight = Math.round((AI_INPUT_WIDTH * cameraHeight) / cameraWidth);
+    if (this.aiCanvas.height !== aiHeight) this.aiCanvas.height = aiHeight;
     const toCamera = cameraWidth / width;
     this.ctx.drawImage(video, box.x0 * toCamera, box.y0 * toCamera, boxW * toCamera, boxH * toCamera, 0, 0, boxW, boxH);
     const rgba = this.ctx.getImageData(0, 0, boxW, boxH).data;
     const t1 = performance.now();
 
     const usePerson = params.usePersonMask && this.segmenter && !this.status.sceneMustBeEmpty;
-    let person: FrameInput['person'] = null;
-    if (usePerson && this.status.box && ++this.framesSinceAi < AI_EVERY_FRAMES) person = 'previous';
-    else if (usePerson) {
-      this.framesSinceAi = 0;
-      person = this.segmenter?.segment(video, timestampMs) ?? null;
+    let person: PersonConfidence | null = null;
+    if (usePerson && this.segmenter) {
+      // Same small canvas as always: this is the input the model is proven with on real cameras.
+      this.aiCtx.drawImage(video, 0, 0, AI_INPUT_WIDTH, this.aiCanvas.height);
+      person = this.segmenter.segment(this.aiCanvas, timestampMs);
     }
     const t2 = performance.now();
 
     const input: FrameInput = { rgba, frameWidth: width, frameHeight: height, box, timestampMs, params, roi, person };
     this.inFlight.push({ timestampMs, cameraWidth, cameraHeight, grabMs: t1 - t0, personMs: t2 - t1 });
-    const fresh = person === 'previous' ? null : person;
-    this.send({ type: 'frame', input }, fresh ? [rgba.buffer, fresh.confidence.buffer] : [rgba.buffer]);
+    this.send({ type: 'frame', input }, person ? [rgba.buffer, person.confidence.buffer] : [rgba.buffer]);
   }
 
   private send(request: VisionRequest, transfer: Transferable[] = []): void {

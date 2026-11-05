@@ -84,7 +84,8 @@ describe('backgroundDifferenceMask', () => {
   });
 
   it('never marks pixels outside the region of interest', () => {
-    const frame = uniformLab(50, 40);
+    const frame = uniformLab(50);
+    for (let y = 0; y < 5; y++) frame.a.fill(40, y * W, (y + 1) * W); // a band, not the whole scene
     const out = new Uint8Array(N);
     backgroundDifferenceMask(frame, plate, params, { x0: 0, y0: 0, x1: 10, y1: 5 }, out);
     expect(countForeground(out)).toBe(50);

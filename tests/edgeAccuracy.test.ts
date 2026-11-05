@@ -40,11 +40,11 @@ function truthMask(): Mask {
 }
 
 /** Small repeatable noise, like a webcam's. */
-function noise(): () => number {
+function noise(amplitude = 6): () => number {
   let s = 12345;
   return () => {
     s = (s * 1664525 + 1013904223) >>> 0;
-    return (s / 2 ** 32 - 0.5) * 6;
+    return (s / 2 ** 32 - 0.5) * amplitude;
   };
 }
 
@@ -62,7 +62,7 @@ function softEdges(truth: Mask): Float32Array {
 }
 
 /** The frame as the processor gets it, `step` = 1 at camera size, 2 for a half-size frame (pixels averaged). */
-function frameRgba(share: Float32Array | null, step: number, next: () => number): Uint8ClampedArray {
+function frameRgba(share: Float32Array | null, step: number, next: () => number, kit: Kit = () => [35, 45, 70]): Uint8ClampedArray {
   const w = CAM_W / step;
   const h = CAM_H / step;
   const out = new Uint8ClampedArray(w * h * 4);
@@ -74,9 +74,10 @@ function frameRgba(share: Float32Array | null, step: number, next: () => number)
           const cx = x * step + dx;
           const s = share ? (share[(y * step + dy) * CAM_W + cx] ?? 0) : 0;
           const bg = 150 + (40 * cx) / CAM_W;
-          channels[0]! += bg * (1 - s) + 35 * s + next();
-          channels[1]! += bg * (1 - s) + 45 * s + next();
-          channels[2]! += (bg + 10) * (1 - s) + 70 * s + next();
+          const [r, g, b] = kit(cx, y * step + dy, bg);
+          channels[0]! += bg * (1 - s) + r * s + next();
+          channels[1]! += bg * (1 - s) + g * s + next();
+          channels[2]! += (bg + 10) * (1 - s) + b * s + next();
         }
       }
       const o = (y * w + x) * 4;
@@ -127,18 +128,19 @@ function edgeError(mask: Mask, step: number, truth: Mask): { iou: number; edgePx
   return { iou: both / either, edgePx: (either - both) / edge };
 }
 
-type Scene = { aiGrowPx?: number; camouflage?: boolean };
+type Kit = (x: number, y: number, background: number) => [number, number, number];
+type Scene = { aiGrowPx?: number; camouflage?: boolean; kit?: Kit; noise?: number };
 
 /** Kit matching the background on the left shoulder: colour sees nothing there, only the AI does. */
 function hideShoulder(share: Float32Array): void {
   for (let y = 300; y < 380; y++) for (let x = 460; x < 520; x++) share[y * CAM_W + x] = 0;
 }
 
-function measure(step: number, withAi: boolean, scene: Scene = {}): { iou: number; edgePx: number; boxShare: number } {
+function measure(step: number, withAi: boolean, scene: Scene = {}): { iou: number; edgePx: number; boxShare: number; recall: number } {
   const truth = truthMask();
   const share = softEdges(truth);
   if (scene.camouflage) hideShoulder(share);
-  const next = noise();
+  const next = noise(scene.noise);
   const w = CAM_W / step;
   const h = CAM_H / step;
   const whole = { x0: 0, y0: 0, x1: w, y1: h };
@@ -150,14 +152,23 @@ function measure(step: number, withAi: boolean, scene: Scene = {}): { iou: numbe
   for (let i = 0; i < PLATE_FRAMES; i++) send(frameRgba(null, step, next), (t += 33), null);
   for (let i = 0; i < 40 && processor.status().sceneMustBeEmpty; i++) send(frameRgba(null, step, next), (t += 33), null);
   const person = withAi ? aiConfidence(grown(truth, scene.aiGrowPx ?? 0)) : null;
-  const rgba = frameRgba(share, step, next);
+  const rgba = frameRgba(share, step, next, scene.kit);
   send(rgba.slice(), (t += 33), person);
   const box = processor.status().box ?? whole;
   const bw = box.x1 - box.x0;
   const crop = new Uint8ClampedArray(bw * (box.y1 - box.y0) * 4);
   for (let y = box.y0; y < box.y1; y++) crop.set(rgba.subarray((y * w + box.x0) * 4, (y * w + box.x1) * 4), (y - box.y0) * bw * 4);
   const out = send(crop, t + 33, person, box);
-  return { ...edgeError(out.silhouetteMask, step, truth), boxShare: (bw * (box.y1 - box.y0)) / (w * h) };
+  let hit = 0;
+  let total = 0;
+  for (let y = 0; y < CAM_H; y++) {
+    for (let x = 0; x < CAM_W; x++) {
+      if (!truth[y * CAM_W + x]) continue;
+      total++;
+      hit += out.silhouetteMask[Math.floor(y / step) * w + Math.floor(x / step)] ?? 0;
+    }
+  }
+  return { ...edgeError(out.silhouetteMask, step, truth), boxShare: (bw * (box.y1 - box.y0)) / (w * h), recall: hit / total };
 }
 
 describe('silhouette edge against a rider of known shape', { timeout: 30_000 }, () => {
@@ -170,20 +181,27 @@ describe('silhouette edge against a rider of known shape', { timeout: 30_000 }, 
     expect(full.iou).toBeGreaterThanOrEqual(0.996);
   });
 
-  it('colour decides the edge when the AI mask is exact', () => {
-    const { iou, edgePx } = measure(1, true);
-    expect(iou).toBeGreaterThanOrEqual(0.996);
-    expect(edgePx).toBeLessThanOrEqual(0.19);
+  it('the AI outline stays whole, with a clean edge', () => {
+    const { iou, recall, edgePx } = measure(1, true);
+    expect(recall).toBeGreaterThanOrEqual(0.995);
+    expect(iou).toBeGreaterThanOrEqual(0.985);
+    expect(edgePx).toBeLessThanOrEqual(0.9);
   });
 
-  it('an AI mask spilling past the rider does not move the edge', () => {
-    expect(measure(1, true, { aiGrowPx: 8 }).edgePx).toBeLessThanOrEqual(0.19);
-    expect(measure(1, true, { aiGrowPx: 14 }).edgePx).toBeLessThanOrEqual(0.52);
+  it('kit matching the background is held by the AI, to the edge', () => {
+    expect(measure(1, true, { camouflage: true }).recall).toBeGreaterThanOrEqual(0.995);
   });
 
-  it('kit matching the background is still held by the AI inside the band', () => {
-    const { iou, edgePx } = measure(1, true, { camouflage: true });
-    expect(iou).toBeGreaterThanOrEqual(0.991);
-    expect(edgePx).toBeLessThanOrEqual(0.5);
+  const closeKit: Kit = (_x, _y, bg) => [bg - 14, bg - 14, bg - 6];
+  const halfCloseKit: Kit = (x, y, bg) => (x < 640 ? closeKit(x, y, bg) : [35, 45, 70]);
+
+  it('the whole rider comes first: kit close to the background keeps the AI outline', () => {
+    expect(measure(1, true, { kit: closeKit }).recall).toBeGreaterThanOrEqual(0.99);
+    expect(measure(1, true, { kit: halfCloseKit }).recall).toBeGreaterThanOrEqual(0.975);
+  });
+
+  it('a noisy camera keeps the whole rider too', () => {
+    expect(measure(1, true, { noise: 24 }).recall).toBeGreaterThanOrEqual(0.99);
+    expect(measure(1, true, { noise: 24, kit: closeKit }).recall).toBeGreaterThanOrEqual(0.99);
   });
 });

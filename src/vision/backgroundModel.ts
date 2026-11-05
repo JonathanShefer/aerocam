@@ -127,6 +127,18 @@ const SHIFT_SAMPLE_STEP = 4;
  * so the median follows the background.
  */
 export function estimateExposureShift(lab: LabImage, plate: BackgroundPlate, roi: PixelRect, ringPx = 0): number {
+  return medianShift(lab.L, plate.L, plate, roi, ringPx);
+}
+
+/** Median of live − plate for one channel, over the region (or only its edge ring), leaving out `skip`. */
+function medianShift(
+  live: Float32Array,
+  saved: Float32Array,
+  plate: BackgroundPlate,
+  roi: PixelRect,
+  ringPx: number,
+  skip: Mask | null = null,
+): number {
   const hist = new Uint32Array(SHIFT_BINS);
   let total = 0;
   const w = plate.width;
@@ -136,7 +148,8 @@ export function estimateExposureShift(lab: LabImage, plate: BackgroundPlate, roi
     for (let x = roi.x0; x < roi.x1; x += SHIFT_SAMPLE_STEP) {
       if (ringPx > 0 && !edgeRow && x >= ringPx && x < w - ringPx) continue;
       const i = y * w + x;
-      const bin = Math.floor((lab.L[i]! - plate.L[i]! - SHIFT_MIN) / SHIFT_BIN);
+      if (skip?.[i]) continue;
+      const bin = Math.floor((live[i]! - saved[i]! - SHIFT_MIN) / SHIFT_BIN);
       hist[bin < 0 ? 0 : bin >= SHIFT_BINS ? SHIFT_BINS - 1 : bin]!++;
       total++;
     }
@@ -210,9 +223,16 @@ export function backgroundDifferenceMask(
   params: BackgroundDiffParams,
   roi: PixelRect,
   out: Mask,
+  person: Mask | null = null,
 ): number {
   out.fill(0);
-  const shift = estimateExposureShift(lab, plate, roi, params.exposureRingPx);
+  const ring = params.exposureRingPx ?? 0;
+  // The light is judged on the whole picture without the person: `roi` may be mostly rider.
+  // A webcam moves its white balance too when someone walks in, not only its exposure.
+  const all: PixelRect = { x0: 0, y0: 0, x1: plate.width, y1: plate.height };
+  const shift = medianShift(lab.L, plate.L, plate, all, ring, person);
+  const shiftA = medianShift(lab.a, plate.a, plate, all, ring, person);
+  const shiftB = medianShift(lab.b, plate.b, plate, all, ring, person);
   const wL = params.lightnessWeight;
   const wL2 = wL * wL;
   const k2 = params.sensitivity * params.sensitivity;
@@ -222,8 +242,8 @@ export function backgroundDifferenceMask(
     for (let x = roi.x0; x < roi.x1; x++) {
       const i = y * w + x;
       const dL = (lab.L[i]! - plate.L[i]! - shift) * wL;
-      const da = lab.a[i]! - plate.a[i]!;
-      const db = lab.b[i]! - plate.b[i]!;
+      const da = lab.a[i]! - plate.a[i]! - shiftA;
+      const db = lab.b[i]! - plate.b[i]! - shiftB;
       const dist2 = dL * dL + da * da + db * db;
       const noise2 = k2 * (wL2 * plate.varL[i]! + plate.varAB[i]!);
       out[i] = dist2 > (noise2 > min2 ? noise2 : min2) ? 1 : 0;

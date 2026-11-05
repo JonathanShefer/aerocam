@@ -3,6 +3,8 @@ import type { LabImage } from './colorSpace';
 import { countForeground, type Mask } from './maskOps';
 import { dilate } from './morphology';
 import type { PixelRect } from './roi';
+export { riderZone } from './riderBox';
+import { riderZone } from './riderBox';
 import { cleanBackgroundMask, type SegmentationBuffers, type SegmentationParams } from './segmentFrame';
 
 /**
@@ -124,39 +126,6 @@ export class EmptySceneCalibrator {
       this.weights.map((lightnessWeight, k) => ({ lightnessWeight, minColorDistance: Math.min(MAX_FLOOR, floors[k]! * f) })),
     );
   }
-}
-
-/**
- * Where the rider and bike can be: the person's box widened sideways (handlebars,
- * wheels) and extended down to the bottom of the frame (bike, legs). Anything flagged
- * outside it is background lighting up. Null if no person is visible.
- */
-export function riderZone(person: Mask, width: number, height: number, minPixels = 1): PixelRect | null {
-  let x0 = width;
-  let y0 = height;
-  let x1 = -1;
-  let y1 = -1;
-  let count = 0;
-  for (let y = 0; y < height; y++) {
-    const row = y * width;
-    for (let x = 0; x < width; x++) {
-      if (!person[row + x]) continue;
-      count++;
-      if (x < x0) x0 = x;
-      if (x > x1) x1 = x;
-      if (y < y0) y0 = y;
-      if (y > y1) y1 = y;
-    }
-  }
-  if (count < minPixels) return null;
-  const bw = x1 - x0 + 1;
-  const bh = y1 - y0 + 1;
-  return {
-    x0: Math.max(0, Math.floor(x0 - 0.6 * bw)),
-    y0: Math.max(0, Math.floor(y0 - 0.15 * bh)),
-    x1: Math.min(width, Math.ceil(x1 + 1 + 0.6 * bw)),
-    y1: height,
-  };
 }
 
 export interface MaskScore {

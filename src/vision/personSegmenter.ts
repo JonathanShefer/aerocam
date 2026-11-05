@@ -47,8 +47,8 @@ export class PersonSegmenter {
     throw new Error('unreachable');
   }
 
-  /** The model's own confidence map for this video frame, or null if none came back. */
-  segment(source: HTMLVideoElement, timestampMs: number): PersonConfidence | null {
+  /** The model's own confidence map for this frame, or null if none came back. */
+  segment(source: HTMLCanvasElement, timestampMs: number): PersonConfidence | null {
     // MediaPipe requires strictly increasing timestamps.
     const ts = Math.max(Math.round(timestampMs), this.lastTimestamp + 1);
     this.lastTimestamp = ts;

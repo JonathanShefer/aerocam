@@ -15,8 +15,6 @@ export const REFERENCE_WIDTH = 640;
 export const WHOLE_FRAME_EVERY = 60;
 /** Pixels this close to the silhouette (reference px) are never adapted: edges, shadow, hair. */
 export const ADAPT_GUARD_PX = 8;
-/** Band inside the AI mask's edge where colour alone decides (reference px). */
-export const PERSON_INSET_PX = 8;
 /** Longest gap between plate updates that still counts in full. */
 const ADAPT_MAX_GAP_MS = 2500;
 
@@ -49,8 +47,7 @@ export interface FrameInput {
   timestampMs: number;
   params: PipelineParams;
   roi: NormalizedRect | null;
-  /** 'previous' = the AI skipped this frame: its last answer still says where the rider is. */
-  person: PersonConfidence | 'previous' | null;
+  person: PersonConfidence | null;
 }
 
 export interface ProcessedFrame extends SegmentationOutput {
@@ -103,7 +100,6 @@ export class FrameProcessor {
   private croppedFor: PixelRect | null = null;
   private box: PixelRect | null = null;
   private framesSinceWhole = 0;
-  private lastPerson: PersonConfidence | null = null;
   private builder: BackgroundPlateBuilder | null = null;
   /** Capture requested before the first frame set the processing size. */
   private pendingCapture = false;
@@ -113,7 +109,6 @@ export class FrameProcessor {
   startBackgroundCapture(): void {
     this.setPlate(null);
     this.box = null;
-    this.lastPerson = null;
     this.tuner.reset();
     const size = this.frameSize;
     this.builder = size ? new BackgroundPlateBuilder(size.width, size.height) : null;
@@ -168,7 +163,6 @@ export class FrameProcessor {
     return {
       ...params,
       cleanupRadius: (params.cleanupRadius * frameWidth) / REFERENCE_WIDTH,
-      personInsetPx: (PERSON_INSET_PX * frameWidth) / REFERENCE_WIDTH,
       // The hole limit is a share of the frame, and segmentation only sees the box.
       maxHoleFraction: (params.maxHoleFraction * frameWidth * frameHeight) / (boxWidth(box) * boxHeight(box)),
       // The rider can fill most of the box; its margin is background.
@@ -185,7 +179,7 @@ export class FrameProcessor {
   }
 
   process(input: FrameInput): ProcessedFrame {
-    const { rgba, frameWidth, frameHeight, box, timestampMs } = input;
+    const { rgba, frameWidth, frameHeight, box, timestampMs, person } = input;
     const t0 = performance.now();
     const size = this.frameSize;
     if (!size || size.width !== frameWidth || size.height !== frameHeight) {
@@ -193,7 +187,6 @@ export class FrameProcessor {
       this.frameSize = { width: frameWidth, height: frameHeight };
       this.setPlate(null);
       this.box = null;
-      this.lastPerson = null;
       this.builder = null;
       this.tuner.reset();
     }
@@ -212,8 +205,6 @@ export class FrameProcessor {
 
     // While the plate is built and the empty scene checked, nothing is segmented.
     const sceneMustBeEmpty = this.builder !== null || this.tuner.checkingEmptyScene;
-    if (input.person !== 'previous') this.lastPerson = input.person;
-    const person = this.lastPerson;
     const personOk = person !== null && !sceneMustBeEmpty;
     if (personOk) {
       confidenceToMask(person.confidence, person.width, person.height, params.personThreshold, buf.person, frameWidth, frameHeight, box);

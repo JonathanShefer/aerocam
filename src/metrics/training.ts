@@ -356,8 +356,12 @@ export class TrainingController {
   ): { areaPx: number; headPx: number; widthPx: number; centerXPx: number | null } | null {
     // Compare like with like: the target's own bars line, moved with the marker to where it lands
     // now. A line the rider drags later applies to new recordings, never to an old target's area.
-    const saved = target.upper ? align.scale * target.upper.splitRow + (align.dy * f.maskHeight) / f.cameraHeight : null;
-    const split = saved ?? f.splitRow;
+    // Without a marker on both sides the saved line cannot be placed: the line set now knows the bars.
+    // The saved row is in the target's own mask rows, which can differ from the live mask.
+    const savedRow = target.upper ? (target.upper.splitRow * f.maskHeight) / target.maskHeight : null;
+    const saved = savedRow === null ? null : align.scale * savedRow + (align.dy * f.maskHeight) / f.cameraHeight;
+    const linked = target.markerCenter !== null && f.markerCenter !== null;
+    const split = linked ? (saved ?? f.splitRow) : (f.splitRow ?? saved);
     this.lastSplit = split;
     if (split === null) return null;
     const s = measureShape(f.silhouette, f.maskWidth, f.maskHeight, split);

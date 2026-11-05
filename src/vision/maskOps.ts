@@ -26,7 +26,8 @@ export function clearOutsideRect(mask: Mask, width: number, height: number, rect
 }
 
 /**
- * Confidence (0..1) → binary mask for one box of the frame, resampling nearest-neighbour.
+ * Confidence (0..1) → binary mask for one box of the frame. The model's map is coarse, so it is
+ * interpolated before the threshold: the edge falls between its cells instead of in steps.
  * `out` is the box's size; the confidence map covers the whole frame.
  */
 export function confidenceToMask(
@@ -40,12 +41,29 @@ export function confidenceToMask(
   box: PixelRect,
 ): void {
   const boxWidth = box.x1 - box.x0;
+  const left = new Int32Array(boxWidth);
+  const right = new Int32Array(boxWidth);
+  const towardRight = new Float32Array(boxWidth);
+  for (let i = 0; i < boxWidth; i++) {
+    const sx = Math.min(srcWidth - 1, Math.max(0, ((box.x0 + i + 0.5) * srcWidth) / frameWidth - 0.5));
+    left[i] = Math.floor(sx);
+    right[i] = Math.min(srcWidth - 1, left[i]! + 1);
+    towardRight[i] = sx - left[i]!;
+  }
   for (let y = box.y0; y < box.y1; y++) {
-    const sy = Math.min(srcHeight - 1, Math.floor(((y + 0.5) * srcHeight) / frameHeight));
-    const row = (y - box.y0) * boxWidth - box.x0;
-    for (let x = box.x0; x < box.x1; x++) {
-      const sx = Math.min(srcWidth - 1, Math.floor(((x + 0.5) * srcWidth) / frameWidth));
-      out[row + x] = confidence[sy * srcWidth + sx]! > threshold ? 1 : 0;
+    const sy = Math.min(srcHeight - 1, Math.max(0, ((y + 0.5) * srcHeight) / frameHeight - 0.5));
+    const top = Math.floor(sy);
+    const rowA = top * srcWidth;
+    const rowB = Math.min(srcHeight - 1, top + 1) * srcWidth;
+    const down = sy - top;
+    const row = (y - box.y0) * boxWidth;
+    for (let i = 0; i < boxWidth; i++) {
+      const l = left[i]!;
+      const r = right[i]!;
+      const t = towardRight[i]!;
+      const a = confidence[rowA + l]! + (confidence[rowA + r]! - confidence[rowA + l]!) * t;
+      const b = confidence[rowB + l]! + (confidence[rowB + r]! - confidence[rowB + l]!) * t;
+      out[row + i] = a + (b - a) * down > threshold ? 1 : 0;
     }
   }
 }

@@ -259,7 +259,8 @@ export function CameraStage(props: Props) {
       const calibration = combineScales(sources);
       const metersPerPixel = calibration?.metersPerPixel ?? null;
       const corners = markerNow.corners;
-      markerTopV = corners ? Math.min(corners[0].y, corners[1].y, corners[2].y, corners[3].y) / frame.cameraHeight : null;
+      // A marker that falls off or gets hidden leaves the line where it last was.
+      if (corners) markerTopV = Math.min(corners[0].y, corners[1].y, corners[2].y, corners[3].y) / frame.cameraHeight;
       // The rider's own line wins; otherwise the marker's top edge (taped at bar height).
       const lineV = p.barLineV ?? markerTopV;
       const markerSplit = lineV === null ? null : lineV * frame.height;
