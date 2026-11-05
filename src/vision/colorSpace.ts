@@ -29,8 +29,18 @@ const WHITE_Z = 1.08883;
 const EPSILON = 216 / 24389;
 const KAPPA = 24389 / 27;
 
+/** Cube roots on a fine grid: runs three times per pixel, and interpolating is far faster than Math.cbrt. */
+const CBRT_STEPS = 8192;
+const CBRT = new Float64Array(CBRT_STEPS + 2);
+for (let i = 0; i < CBRT.length; i++) CBRT[i] = Math.cbrt(i / CBRT_STEPS);
+
 function labF(t: number): number {
-  return t > EPSILON ? Math.cbrt(t) : (KAPPA * t + 16) / 116;
+  if (t <= EPSILON) return (KAPPA * t + 16) / 116;
+  const p = t * CBRT_STEPS;
+  const i = p | 0;
+  if (i > CBRT_STEPS) return Math.cbrt(t);
+  const low = CBRT[i]!;
+  return low + (CBRT[i + 1]! - low) * (p - i);
 }
 
 function linearToLab(r: number, g: number, b: number, out: [number, number, number]): void {

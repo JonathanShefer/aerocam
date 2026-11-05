@@ -842,7 +842,10 @@ export function App({ start = null }: { start?: StartChoice | null }) {
               targetName={activeTarget.name}
               metersPerPixel={vision.metersPerPixel}
               depth={depthFactor(Math.round(vision.distance.meters * 100), cal.bodyBehindBarsCm)}
-              detectionChanged={activeTarget.detection ? detectionDiffers(activeTarget.detection, settings.segmentation) : false}
+              detectionChanged={
+                activeTarget.maskWidth !== vision.processingWidth ||
+                (activeTarget.detection ? detectionDiffers(activeTarget.detection, settings.segmentation) : false)
+              }
               quiet={guide !== null || focus !== null}
             />
           )}

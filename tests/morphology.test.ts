@@ -51,3 +51,45 @@ describe('morphology', () => {
     expect(countForeground(m)).toBe(1);
   });
 });
+
+describe('row runs match the plain definition', () => {
+  /** Square window, clipped at the frame edge, straight from the definition. */
+  function reference(src: Uint8Array, w: number, h: number, r: number, dilating: boolean): Uint8Array {
+    const out = new Uint8Array(w * h);
+    for (let y = 0; y < h; y++) {
+      for (let x = 0; x < w; x++) {
+        let any = false;
+        let all = true;
+        for (let dy = -r; dy <= r; dy++) {
+          for (let dx = -r; dx <= r; dx++) {
+            const nx = x + dx;
+            const ny = y + dy;
+            if (nx < 0 || ny < 0 || nx >= w || ny >= h) continue;
+            if (src[ny * w + nx]) any = true;
+            else all = false;
+          }
+        }
+        out[y * w + x] = (dilating ? any : all) ? 1 : 0;
+      }
+    }
+    return out;
+  }
+
+  it('on random masks, for several radii', () => {
+    let seed = 7;
+    const rand = () => (seed = (seed * 1664525 + 1013904223) >>> 0) / 2 ** 32;
+    const w = 37;
+    const h = 23;
+    for (const density of [0.1, 0.5, 0.9]) {
+      for (const r of [1, 2, 4]) {
+        const src = new Uint8Array(w * h).map(() => (rand() < density ? 1 : 0));
+        const dst = new Uint8Array(w * h);
+        const tmp = new Uint8Array(w * h);
+        dilate(src, dst, w, h, r, tmp);
+        expect([...dst]).toEqual([...reference(src, w, h, r, true)]);
+        erode(src, dst, w, h, r, tmp);
+        expect([...dst]).toEqual([...reference(src, w, h, r, false)]);
+      }
+    }
+  });
+});

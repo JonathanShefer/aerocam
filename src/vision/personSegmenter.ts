@@ -1,5 +1,5 @@
 import { FilesetResolver, ImageSegmenter } from '@mediapipe/tasks-vision';
-import { confidenceToMask, type Mask } from './maskOps';
+import type { PersonConfidence } from './frameProcessor';
 
 /** Served from public/ (wasm copied there by scripts/copy-mediapipe.mjs) — nothing loads from the internet. */
 const WASM_PATH = `${import.meta.env.BASE_URL}mediapipe/wasm`;
@@ -47,21 +47,21 @@ export class PersonSegmenter {
     throw new Error('unreachable');
   }
 
-  /** Writes a 0/1 person mask of size width×height into `out`. Returns false if no mask came back. */
-  segment(source: HTMLCanvasElement, timestampMs: number, threshold: number, out: Mask, width: number, height: number): boolean {
+  /** The model's own confidence map for this video frame, or null if none came back. */
+  segment(source: HTMLVideoElement, timestampMs: number): PersonConfidence | null {
     // MediaPipe requires strictly increasing timestamps.
     const ts = Math.max(Math.round(timestampMs), this.lastTimestamp + 1);
     this.lastTimestamp = ts;
-    let ok = false;
+    let found = null as PersonConfidence | null;
     this.segmenter.segmentForVideo(source, ts, (result) => {
       const masks = result.confidenceMasks;
       // Single-channel models give one mask (person); two-class models put person last.
       const mask = masks?.[masks.length - 1];
       if (!mask) return;
-      confidenceToMask(mask.getAsFloat32Array(), mask.width, mask.height, threshold, out, width, height);
-      ok = true;
+      // The array belongs to MediaPipe and goes away with this callback.
+      found = { confidence: mask.getAsFloat32Array().slice(), width: mask.width, height: mask.height };
     });
-    return ok;
+    return found;
   }
 
   close(): void {

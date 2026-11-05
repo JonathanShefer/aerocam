@@ -2,7 +2,7 @@ import { backgroundDifferenceMask, type BackgroundDiffParams, type BackgroundPla
 import { createLabImage, type LabImage } from './colorSpace';
 import { fillSmallHoles, keepLargestComponent } from './connectedComponents';
 import { clearOutsideRect, countForeground, unionInto, type Mask } from './maskOps';
-import { closeMask, openMask } from './morphology';
+import { closeMask, erode, openMask } from './morphology';
 import type { PixelRect } from './roi';
 
 export interface SegmentationParams extends BackgroundDiffParams {
@@ -10,6 +10,11 @@ export interface SegmentationParams extends BackgroundDiffParams {
   cleanupRadius: number;
   /** Enclosed holes up to this fraction of the frame are filled. */
   maxHoleFraction: number;
+  /**
+   * The AI mask is coarse: this close to its edge (pixels) only colour decides, so the silhouette
+   * gets the sharp edge. Deeper in, the AI fills what colour misses (kit that matches the background).
+   */
+  personInsetPx?: number;
 }
 
 /** Preallocated per-resolution buffers so per-frame work allocates nothing. */
@@ -108,7 +113,9 @@ export function segmentFrame(
 
   const silhouette = buf.silhouette;
   if (background && person) {
-    unionInto(background, person, silhouette);
+    const inset = Math.round(params.personInsetPx ?? 0);
+    if (inset > 0) erode(person, buf.tmpA, width, height, inset, buf.tmpB);
+    unionInto(background, inset > 0 ? buf.tmpA : person, silhouette);
     fillSmallHoles(silhouette, width, height, maxHole, buf.visited, buf.queue);
   } else if (background) {
     silhouette.set(background);

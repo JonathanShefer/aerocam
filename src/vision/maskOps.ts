@@ -25,25 +25,27 @@ export function clearOutsideRect(mask: Mask, width: number, height: number, rect
   }
 }
 
-/** Confidence (0..1) → binary mask, resampling nearest-neighbour if sizes differ. */
+/**
+ * Confidence (0..1) → binary mask for one box of the frame, resampling nearest-neighbour.
+ * `out` is the box's size; the confidence map covers the whole frame.
+ */
 export function confidenceToMask(
   confidence: Float32Array,
   srcWidth: number,
   srcHeight: number,
   threshold: number,
   out: Mask,
-  dstWidth: number,
-  dstHeight: number,
+  frameWidth: number,
+  frameHeight: number,
+  box: PixelRect,
 ): void {
-  if (srcWidth === dstWidth && srcHeight === dstHeight) {
-    for (let i = 0; i < out.length; i++) out[i] = confidence[i]! > threshold ? 1 : 0;
-    return;
-  }
-  for (let y = 0; y < dstHeight; y++) {
-    const sy = Math.min(srcHeight - 1, Math.floor(((y + 0.5) * srcHeight) / dstHeight));
-    for (let x = 0; x < dstWidth; x++) {
-      const sx = Math.min(srcWidth - 1, Math.floor(((x + 0.5) * srcWidth) / dstWidth));
-      out[y * dstWidth + x] = confidence[sy * srcWidth + sx]! > threshold ? 1 : 0;
+  const boxWidth = box.x1 - box.x0;
+  for (let y = box.y0; y < box.y1; y++) {
+    const sy = Math.min(srcHeight - 1, Math.floor(((y + 0.5) * srcHeight) / frameHeight));
+    const row = (y - box.y0) * boxWidth - box.x0;
+    for (let x = box.x0; x < box.x1; x++) {
+      const sx = Math.min(srcWidth - 1, Math.floor(((x + 0.5) * srcWidth) / frameWidth));
+      out[row + x] = confidence[sy * srcWidth + sx]! > threshold ? 1 : 0;
     }
   }
 }

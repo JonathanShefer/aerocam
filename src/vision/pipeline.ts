@@ -1,31 +1,27 @@
-import { AutoTuner, type TuningCandidate, type TuningState } from './autoTune';
-import { adaptPlate, ADAPT_TIME_MS, BackgroundPlateBuilder, type BackgroundPlate } from './backgroundModel';
-import { rgbaToLab } from './colorSpace';
-import { dilate } from './morphology';
+import type { VisionReply, VisionRequest } from '../workers/visionProtocol';
+import type { TuningCandidate, TuningState } from './autoTune';
+import {
+  FrameProcessor,
+  PLATE_FRAMES,
+  type BackgroundState,
+  type FrameInput,
+  type PipelineParams,
+  type ProcessedFrame,
+  type ProcessorStatus,
+} from './frameProcessor';
 import type { PersonSegmenter } from './personSegmenter';
-import { roiToPixels, type NormalizedRect, type PixelRect } from './roi';
-import { SegmentationBuffers, segmentFrame, type SegmentationOutput, type SegmentationParams } from './segmentFrame';
+import { boxHeight, boxWidth } from './riderBox';
+import { fullFrame, type NormalizedRect, type PixelRect } from './roi';
+import type { SegmentationOutput } from './segmentFrame';
 
-/** Frames are processed at this width (height follows the camera aspect ratio). */
-export const PROCESSING_WIDTH = 640;
-/** Frames averaged into the clean plate. */
-export const PLATE_FRAMES = 30;
-/** The slow background update runs every this many frames (it follows minutes, not frames). */
-export const ADAPT_EVERY_FRAMES = 4;
-/** Pixels this close to the silhouette (processing px) are never adapted: edges, shadow, hair. */
-export const ADAPT_GUARD_PX = 8;
+export type { BackgroundState, PipelineParams } from './frameProcessor';
 
-export interface PipelineParams extends SegmentationParams {
-  usePersonMask: boolean;
-  personThreshold: number;
-  /** Let the clean plate follow slow light changes (needs the AI person mask to guard the rider). */
-  adaptBackground: boolean;
-}
-
-export type BackgroundState =
-  | { status: 'none' }
-  | { status: 'capturing'; captured: number; total: number }
-  | { status: 'ready'; frameCount: number };
+/** Frames are processed at this width at most (height follows the camera aspect ratio). */
+export const PROCESSING_WIDTH = 1280;
+/** Grabbing the next frame overlaps the worker's work on the last one, but the delay stays short. */
+const MAX_IN_FLIGHT = 2;
+/** While riding the AI only says where the rider is, which changes slowly, so it can skip frames. */
+const AI_EVERY_FRAMES = 3;
 
 export interface VisionTimings {
   grabMs: number;
@@ -43,27 +39,40 @@ export interface VisionFrame extends SegmentationOutput {
   timings: VisionTimings;
 }
 
+/** What is known about a frame on this side while the pixel work runs. */
+interface FrameInFlight {
+  timestampMs: number;
+  cameraWidth: number;
+  cameraHeight: number;
+  grabMs: number;
+  personMs: number;
+}
+
 export function processingSize(cameraWidth: number, cameraHeight: number): { width: number; height: number } {
   const width = Math.min(PROCESSING_WIDTH, cameraWidth);
   return { width, height: Math.round((width * cameraHeight) / cameraWidth) };
 }
 
 /**
- * capture → segment for one video frame. Holds the clean plate and reusable buffers.
- * No React here; the UI calls process() once per camera frame.
+ * capture → segment. This side grabs the rider's box and runs the AI model on the whole frame (it needs
+ * the page's GPU); the per-pixel work runs in a worker so the screen stays smooth. Results arrive through onFrame.
+ * If the worker cannot run, the same work runs here. No React here.
  */
 export class VisionPipeline {
+  /** Called once per finished frame, with the time of the camera frame it came from. */
+  onFrame: ((frame: VisionFrame, timestampMs: number) => void) | null = null;
+
   private readonly canvas: HTMLCanvasElement;
   private readonly ctx: CanvasRenderingContext2D;
-  private buffers: SegmentationBuffers | null = null;
-  private plate: BackgroundPlate | null = null;
-  private builder: BackgroundPlateBuilder | null = null;
   private segmenter: PersonSegmenter | null = null;
-  /** Capture requested before the first frame set the processing size. */
-  private pendingCapture = false;
-  private readonly tuner = new AutoTuner();
-  private framesSinceAdapt = 0;
-  private lastAdaptT: number | null = null;
+  private worker: Worker | null = null;
+  /** Runs the pixel work on this thread once the worker has failed. */
+  private local: FrameProcessor | null = null;
+  /** Frames at the worker, oldest first. Beyond MAX_IN_FLIGHT a camera frame is skipped. */
+  private inFlight: FrameInFlight[] = [];
+  private status: ProcessorStatus = new FrameProcessor().status();
+  private tuningResult: TuningCandidate | null = null;
+  private framesSinceAi = 0;
 
   constructor() {
     this.canvas = document.createElement('canvas');
@@ -77,130 +86,112 @@ export class VisionPipeline {
   }
 
   startBackgroundCapture(): void {
-    this.plate = null;
-    this.tuner.reset();
-    this.builder = this.buffers ? new BackgroundPlateBuilder(this.buffers.width, this.buffers.height) : null;
-    this.pendingCapture = this.builder === null;
-  }
-
-  clearBackground(): void {
-    this.plate = null;
-    this.builder = null;
-    this.pendingCapture = false;
-    this.tuner.reset();
+    this.send({ type: 'startBackgroundCapture' });
+    // Known at once, so the next frame already skips the person mask.
+    this.status = { ...this.status, background: { status: 'capturing', captured: 0, total: PLATE_FRAMES }, sceneMustBeEmpty: true, box: null };
   }
 
   tuningState(): TuningState {
-    return this.tuner.state();
+    return this.status.tuning;
   }
 
   /** Tune again with the rider on the bike (keeps the empty-scene floors). */
   retune(): void {
-    this.tuner.retune();
+    this.send({ type: 'retune' });
   }
 
   /** A newly finished tuning result, once; the caller decides whether to apply it. */
   takeTuningResult(): TuningCandidate | null {
-    return this.tuner.takeResult();
+    const result = this.tuningResult;
+    this.tuningResult = null;
+    return result;
   }
 
   backgroundState(): BackgroundState {
-    if (this.builder || this.pendingCapture) {
-      return { status: 'capturing', captured: this.builder?.frameCount ?? 0, total: PLATE_FRAMES };
-    }
-    if (this.plate) return { status: 'ready', frameCount: this.plate.frameCount };
-    return { status: 'none' };
+    return this.status.background;
   }
 
-  process(video: HTMLVideoElement, timestampMs: number, params: PipelineParams, roi: NormalizedRect | null): VisionFrame | null {
+  process(video: HTMLVideoElement, timestampMs: number, params: PipelineParams, roi: NormalizedRect | null): void {
     const cameraWidth = video.videoWidth;
     const cameraHeight = video.videoHeight;
-    if (cameraWidth === 0 || cameraHeight === 0) return null;
+    if (cameraWidth === 0 || cameraHeight === 0 || this.inFlight.length >= MAX_IN_FLIGHT) return;
     const t0 = performance.now();
 
     const { width, height } = processingSize(cameraWidth, cameraHeight);
-    if (!this.buffers || this.buffers.width !== width || this.buffers.height !== height) {
-      // Resolution changed: old plate no longer lines up.
-      this.buffers = new SegmentationBuffers(width, height);
-      this.canvas.width = width;
-      this.canvas.height = height;
-      this.plate = null;
-      this.builder = null;
-      this.tuner.reset();
+    const wanted = this.status.box;
+    const box = wanted && wanted.x1 <= width && wanted.y1 <= height ? wanted : fullFrame(width, height);
+    const boxW = boxWidth(box);
+    const boxH = boxHeight(box);
+    if (this.canvas.width !== boxW || this.canvas.height !== boxH) {
+      this.canvas.width = boxW;
+      this.canvas.height = boxH;
     }
-    if (this.pendingCapture) {
-      this.builder = new BackgroundPlateBuilder(width, height);
-      this.pendingCapture = false;
-    }
-    const buf = this.buffers;
-
-    this.ctx.drawImage(video, 0, 0, width, height);
-    const rgba = this.ctx.getImageData(0, 0, width, height).data;
+    const toCamera = cameraWidth / width;
+    this.ctx.drawImage(video, box.x0 * toCamera, box.y0 * toCamera, boxW * toCamera, boxH * toCamera, 0, 0, boxW, boxH);
+    const rgba = this.ctx.getImageData(0, 0, boxW, boxH).data;
     const t1 = performance.now();
 
-    // While the plate is built and the empty scene checked, nothing is segmented.
-    const sceneMustBeEmpty = this.builder !== null || this.tuner.checkingEmptyScene;
-    let personOk = false;
-    if (params.usePersonMask && this.segmenter && !sceneMustBeEmpty) {
-      personOk = this.segmenter.segment(this.canvas, timestampMs, params.personThreshold, buf.person, width, height);
+    const usePerson = params.usePersonMask && this.segmenter && !this.status.sceneMustBeEmpty;
+    let person: FrameInput['person'] = null;
+    if (usePerson && this.status.box && ++this.framesSinceAi < AI_EVERY_FRAMES) person = 'previous';
+    else if (usePerson) {
+      this.framesSinceAi = 0;
+      person = this.segmenter?.segment(video, timestampMs) ?? null;
     }
     const t2 = performance.now();
 
-    if (this.plate || this.builder) rgbaToLab(rgba, buf.lab);
-    if (this.builder) {
-      this.builder.addFrame(buf.lab);
-      if (this.builder.frameCount >= PLATE_FRAMES) {
-        this.plate = this.builder.build();
-        this.builder = null;
-        this.tuner.start();
-      }
-    }
-
-    const roiPx = roiToPixels(roi, width, height);
-    if (this.plate && !this.builder) {
-      if (this.tuner.checkingEmptyScene) this.tuner.addEmptyFrame(buf.lab, this.plate, roiPx);
-      else if (this.tuner.wantsRiderFrames) {
-        this.tuner.addRiderFrame(buf.lab, this.plate, personOk ? buf.person : null, params, roiPx, buf);
-      }
-    }
-    const segment = !sceneMustBeEmpty && !this.tuner.checkingEmptyScene;
-    const out = segmentFrame(
-      segment ? buf.lab : null,
-      segment ? this.plate : null,
-      segment && personOk ? buf.person : null,
-      params,
-      roiPx,
-      buf,
-    );
-    if (segment && this.plate && personOk && params.adaptBackground) {
-      this.adaptBackground(timestampMs, params, out.exposureShift, out.silhouetteMask, roiPx, buf);
-    } else {
-      this.lastAdaptT = null;
-    }
-    const t3 = performance.now();
-
-    return {
-      ...out,
-      width,
-      height,
-      cameraWidth,
-      cameraHeight,
-      roi: roiPx,
-      timings: { grabMs: t1 - t0, personMs: t2 - t1, backgroundMs: t3 - t2, totalMs: t3 - t0 },
-    };
+    const input: FrameInput = { rgba, frameWidth: width, frameHeight: height, box, timestampMs, params, roi, person };
+    this.inFlight.push({ timestampMs, cameraWidth, cameraHeight, grabMs: t1 - t0, personMs: t2 - t1 });
+    const fresh = person === 'previous' ? null : person;
+    this.send({ type: 'frame', input }, fresh ? [rgba.buffer, fresh.confidence.buffer] : [rgba.buffer]);
   }
 
-  private adaptBackground(t: number, params: PipelineParams, shift: number, silhouette: Uint8Array, roi: PixelRect, buf: SegmentationBuffers): void {
-    if (++this.framesSinceAdapt < ADAPT_EVERY_FRAMES && this.lastAdaptT !== null) return;
-    this.framesSinceAdapt = 0;
-    const plate = this.plate;
-    if (!plate) return;
-    const dt = this.lastAdaptT === null ? 0 : Math.max(0, t - this.lastAdaptT);
-    this.lastAdaptT = t;
-    // A long gap (tab hidden) is not a reason to jump: at most one second's worth.
-    const rate = Math.min(dt, 1000) / ADAPT_TIME_MS;
-    if (rate <= 0) return;
-    dilate(silhouette, buf.guard, buf.width, buf.height, ADAPT_GUARD_PX, buf.tmpA);
-    adaptPlate(plate, buf.lab, params, shift, buf.guard, roi, rate);
+  private send(request: VisionRequest, transfer: Transferable[] = []): void {
+    if (!this.worker && !this.local) this.startWorker();
+    if (this.worker) this.worker.postMessage(request, transfer);
+    else if (this.local) this.runLocally(this.local, request);
   }
+
+  private startWorker(): void {
+    try {
+      const worker = new Worker(new URL('../workers/vision.worker.ts', import.meta.url), { type: 'module' });
+      worker.onmessage = (event: MessageEvent<VisionReply>) => this.finish(event.data);
+      worker.onerror = (event) => {
+        console.error('Vision worker failed, working on the page instead', event.message);
+        worker.terminate();
+        this.fallBack();
+      };
+      this.worker = worker;
+    } catch (err) {
+      console.error('Vision worker could not start, working on the page instead', err);
+      this.fallBack();
+    }
+  }
+
+  /** The plate went with the worker, so the rider has to capture the background again. */
+  private fallBack(): void {
+    this.worker = null;
+    this.local = new FrameProcessor();
+    this.inFlight = [];
+    this.status = this.local.status();
+  }
+
+  private runLocally(local: FrameProcessor, request: VisionRequest): void {
+    if (request.type === 'startBackgroundCapture') local.startBackgroundCapture();
+    else if (request.type === 'retune') local.retune();
+    else this.finish({ frame: local.process(request.input), status: local.status(), tuningResult: local.takeTuningResult() });
+  }
+
+  private finish({ frame, status, tuningResult }: VisionReply): void {
+    const sent = this.inFlight.shift();
+    this.status = status;
+    if (tuningResult) this.tuningResult = tuningResult;
+    if (sent) this.onFrame?.(visionFrame(frame, sent), sent.timestampMs);
+  }
+}
+
+function visionFrame(frame: ProcessedFrame, sent: FrameInFlight): VisionFrame {
+  const { processMs, ...rest } = frame;
+  const { cameraWidth, cameraHeight, grabMs, personMs } = sent;
+  return { ...rest, cameraWidth, cameraHeight, timings: { grabMs, personMs, backgroundMs: processMs, totalMs: grabMs + personMs + processMs } };
 }

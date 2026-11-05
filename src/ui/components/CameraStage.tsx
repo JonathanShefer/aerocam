@@ -212,11 +212,8 @@ export function CameraStage(props: Props) {
     let markerTopV: number | null = null;
     let distance: CameraDistanceReading = { meters: 2, source: 'default' };
 
-    const stopWatching = watchVideoFrames(video, (now, n) => {
-      cameraFps.addFrames(now, n);
+    pipeline.onFrame = (frame, now) => {
       const p = live.current;
-      const frame = pipeline.process(video, now, p.params, p.roi);
-      if (!frame) return;
       if (!p.frozen) markerTracker.process(video, now);
       processingFps.addFrames(now);
       const markerNow = markerTracker.reading(now);
@@ -356,6 +353,11 @@ export function CameraStage(props: Props) {
         metersPerPixel,
         calibration,
       };
+    };
+    const stopWatching = watchVideoFrames(video, (now, n) => {
+      cameraFps.addFrames(now, n);
+      const p = live.current;
+      pipeline.process(video, now, p.params, p.roi);
     });
 
     const timer = window.setInterval(() => {
@@ -382,6 +384,7 @@ export function CameraStage(props: Props) {
     }, STATS_INTERVAL_MS);
     return () => {
       stopWatching();
+      pipeline.onFrame = null;
       window.clearInterval(timer);
     };
   }, [stream, pipeline, markerTracker, areaTracker, training]);

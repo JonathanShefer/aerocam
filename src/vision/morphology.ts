@@ -7,17 +7,27 @@ import type { Mask } from './maskOps';
  * objects touching the edge don't erode away.
  */
 
-/** Row pass: dst = dilate/erode of each row along x. */
+/**
+ * Row pass: dst = dilate/erode of each row along x, one run of set pixels at a time (a rider's
+ * rows hold very few runs). A run touching the frame edge does not erode from that side.
+ */
 function rowPass(src: Mask, dst: Mask, width: number, height: number, r: number, dilating: boolean): void {
+  dst.fill(0);
   for (let y = 0; y < height; y++) {
     const row = y * width;
-    let count = 0;
-    for (let x = 0; x <= Math.min(r, width - 1); x++) count += src[row + x]!;
-    for (let x = 0; x < width; x++) {
-      const window = (x + r >= width ? width - 1 : x + r) - (x - r < 0 ? 0 : x - r) + 1;
-      dst[row + x] = dilating ? (count > 0 ? 1 : 0) : count === window ? 1 : 0;
-      if (x + r + 1 < width) count += src[row + x + r + 1]!;
-      if (x - r >= 0) count -= src[row + x - r]!;
+    const end = row + width;
+    let i = row;
+    while (i < end) {
+      while (i < end && src[i] === 0) i++;
+      if (i === end) break;
+      const start = i;
+      while (i < end && src[i] !== 0) i++;
+      if (dilating) dst.fill(1, Math.max(row, start - r), Math.min(end, i + r));
+      else {
+        const from = start === row ? start : start + r;
+        const to = i === end ? i : i - r;
+        if (from < to) dst.fill(1, from, to);
+      }
     }
   }
 }

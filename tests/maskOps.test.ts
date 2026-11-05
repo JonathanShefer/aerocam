@@ -24,14 +24,14 @@ describe('mask ops', () => {
   it('thresholds confidence at the same size', () => {
     const conf = new Float32Array([0.1, 0.6, 0.5, 0.9]);
     const out = new Uint8Array(4);
-    confidenceToMask(conf, 2, 2, 0.5, out, 2, 2);
+    confidenceToMask(conf, 2, 2, 0.5, out, 2, 2, { x0: 0, y0: 0, x1: 2, y1: 2 });
     expect([...out]).toEqual([0, 1, 0, 1]);
   });
 
   it('resamples a smaller confidence map to the frame size', () => {
     // 2×1 map: left half person → 8×4 output has left 4 columns set
     const out = new Uint8Array(32);
-    confidenceToMask(new Float32Array([1, 0]), 2, 1, 0.5, out, 8, 4);
+    confidenceToMask(new Float32Array([1, 0]), 2, 1, 0.5, out, 8, 4, { x0: 0, y0: 0, x1: 8, y1: 4 });
     expect(countForeground(out)).toBe(16);
     expect(out[3]).toBe(1);
     expect(out[4]).toBe(0);

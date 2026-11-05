@@ -5,7 +5,10 @@ import type { Mask } from './maskOps';
  * `visited` and `queue` are caller-owned scratch buffers of length width*height.
  */
 
-/** Flood from `start` over pixels whose mask value equals `value`. Returns pixel count; pixels land in queue[0..count). */
+/**
+ * Flood from `start` over pixels whose mask value equals `value`, writing them to the queue from
+ * `from` on. Returns the pixel count.
+ */
 function flood(
   mask: Mask,
   width: number,
@@ -14,11 +17,12 @@ function flood(
   value: number,
   visited: Uint8Array,
   queue: Int32Array,
+  from = 0,
 ): number {
-  let tail = 0;
+  let tail = from;
   queue[tail++] = start;
   visited[start] = 1;
-  for (let head = 0; head < tail; head++) {
+  for (let head = from; head < tail; head++) {
     const i = queue[head]!;
     const x = i % width;
     const y = (i - x) / width;
@@ -39,7 +43,7 @@ function flood(
       queue[tail++] = i + width;
     }
   }
-  return tail;
+  return tail - from;
 }
 
 /** Keep only the largest foreground blob. Returns its area in pixels. */
@@ -51,23 +55,23 @@ export function keepLargestComponent(
   queue: Int32Array,
 ): number {
   visited.fill(0);
-  let bestStart = -1;
+  // Blobs share no pixels, so each keeps its own stretch of the queue.
+  let used = 0;
+  let bestFrom = 0;
   let bestArea = 0;
   for (let i = 0; i < mask.length; i++) {
     if (mask[i] !== 1 || visited[i]) continue;
-    const area = flood(mask, width, height, i, 1, visited, queue);
+    const area = flood(mask, width, height, i, 1, visited, queue, used);
     if (area > bestArea) {
       bestArea = area;
-      bestStart = i;
+      bestFrom = used;
     }
+    used += area;
   }
-  if (bestStart < 0) return 0;
-  // Re-flood the winner to collect its pixels, then rebuild the mask from them.
-  visited.fill(0);
-  const area = flood(mask, width, height, bestStart, 1, visited, queue);
+  if (bestArea === 0) return 0;
   mask.fill(0);
-  for (let k = 0; k < area; k++) mask[queue[k]!] = 1;
-  return area;
+  for (let k = bestFrom; k < bestFrom + bestArea; k++) mask[queue[k]!] = 1;
+  return bestArea;
 }
 
 /**

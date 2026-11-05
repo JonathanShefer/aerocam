@@ -81,6 +81,30 @@ export class BackgroundPlateBuilder {
   }
 }
 
+/** The plate inside a box of the frame, as its own smaller plate. */
+export function cropPlate(plate: BackgroundPlate, box: PixelRect): BackgroundPlate {
+  const width = box.x1 - box.x0;
+  const height = box.y1 - box.y0;
+  const crop = (src: Float32Array) => {
+    const out = new Float32Array(width * height);
+    for (let y = 0; y < height; y++) {
+      const from = (box.y0 + y) * plate.width + box.x0;
+      out.set(src.subarray(from, from + width), y * width);
+    }
+    return out;
+  };
+  return {
+    width,
+    height,
+    L: crop(plate.L),
+    a: crop(plate.a),
+    b: crop(plate.b),
+    varL: crop(plate.varL),
+    varAB: crop(plate.varAB),
+    frameCount: plate.frameCount,
+  };
+}
+
 export interface BackgroundDiffParams {
   /** Threshold in multiples of each pixel's own noise. */
   sensitivity: number;
@@ -88,6 +112,8 @@ export interface BackgroundDiffParams {
   minColorDistance: number;
   /** Weight of lightness vs. color (lower = shadows and exposure shifts matter less). */
   lightnessWeight: number;
+  /** Judge the exposure only this close to the image edge, for a crop the rider mostly fills. */
+  exposureRingPx?: number;
 }
 
 const SHIFT_MIN = -60;
@@ -100,12 +126,15 @@ const SHIFT_SAMPLE_STEP = 4;
  * median of L − L_plate over the region. The rider covers less than half the frame,
  * so the median follows the background.
  */
-export function estimateExposureShift(lab: LabImage, plate: BackgroundPlate, roi: PixelRect): number {
+export function estimateExposureShift(lab: LabImage, plate: BackgroundPlate, roi: PixelRect, ringPx = 0): number {
   const hist = new Uint32Array(SHIFT_BINS);
   let total = 0;
   const w = plate.width;
+  const h = plate.height;
   for (let y = roi.y0; y < roi.y1; y += SHIFT_SAMPLE_STEP) {
+    const edgeRow = y < ringPx || y >= h - ringPx;
     for (let x = roi.x0; x < roi.x1; x += SHIFT_SAMPLE_STEP) {
+      if (ringPx > 0 && !edgeRow && x >= ringPx && x < w - ringPx) continue;
       const i = y * w + x;
       const bin = Math.floor((lab.L[i]! - plate.L[i]! - SHIFT_MIN) / SHIFT_BIN);
       hist[bin < 0 ? 0 : bin >= SHIFT_BINS ? SHIFT_BINS - 1 : bin]!++;
@@ -183,7 +212,7 @@ export function backgroundDifferenceMask(
   out: Mask,
 ): number {
   out.fill(0);
-  const shift = estimateExposureShift(lab, plate, roi);
+  const shift = estimateExposureShift(lab, plate, roi, params.exposureRingPx);
   const wL = params.lightnessWeight;
   const wL2 = wL * wL;
   const k2 = params.sensitivity * params.sensitivity;

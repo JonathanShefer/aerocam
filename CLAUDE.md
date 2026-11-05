@@ -607,3 +607,30 @@ warning level, background adaptation over a long ride, Settings → Your data �
   button only where the browser supports it. Guide text no longer names keys.
 - Widget plan: `design/aerocam-widget-plan.pdf` (results, gaps, tests still to run). The site says "your browser".
 - All versions match as of 2026-11-04: `main`, the public site and the private demo artifact. The demo page is written by hand from `dist-demo/index.html` (`aerocam.html` links the hashed JS / CSS); only those two files change between publishes.
+
+## 7q. Vision worker, speed and sharpness (2026-11-05, not checked with a real camera)
+
+- Step 1 of the speed + sharpness plan. `vision/frameProcessor.ts` (pure, no DOM) holds the pixel work: Lab, plate,
+  auto-tune, segmentation, background update. `workers/vision.worker.ts` runs it; `vision/pipeline.ts` grabs the frame and
+  runs MediaPipe (needs the page's GPU), keeps up to 2 frames in flight, and hands results to `pipeline.onFrame`.
+  If the worker cannot run, the same work runs on the page (the rider captures the background again).
+- Demo rider in headless Chrome without a GPU, production build under the CSP. Before → after: page busy 713 → 363 ms per
+  second, screen 54 → 60 fps, frames over 25 ms 35 → 0 in 6 s, processed 26.6 → 29.0 fps (= camera). Head up still reads
+  +10.9 % / +4.5 % / +2.9 cm at 1.39 mm/px. Worker blocked: falls back, about the old load.
+- `tests/edgeAccuracy.test.ts` locks the edge limits against a known shape. The coarse AI mask is the main remaining edge error,
+  which is what step 3 addresses.
+- **Step 2, rider box:** frames are processed up to 1280 wide, but only inside the rider's box (`vision/riderBox.ts`: silhouette ∪
+  AI bounds + 6 % margin, on a 16 px grid, with hysteresis). The page grabs only the box; the AI model reads the video itself and
+  its confidence map goes to the worker. Whole frames: while setting up and tuning, when nothing is seen, every 60 frames
+  (`WHOLE_FRAME_EVERY`; the plate adapts then). Radii are in 640-wide pixels and scale up; exposure in a box is judged on its margin
+  ring (the rider can fill most of it). Targets saved at the old size still compare by area, lose why / outline, and show the
+  "record it again" note. Morphology rows by runs, one flood for the largest blob, cube root table: same results, less time.
+- Demo rider (960 × 540): processed 30.0 fps = camera, screen 60, no slow frames, page 408 ms/s, worker path 18 ms. Head up reads
+  +3.1 cm (true ≈ 3.1; was 2.9). Edge on a known shape: 0.56 → 0.18 camera px colour only, 1.02 → 0.78 with the AI mask.
+- **Step 3, colour decides the edge:** the AI mask is eroded by `PERSON_INSET_PX` (8 reference px) before the union, so near its edge
+  only colour counts, and deeper in it still fills kit that matches the background. Swept on hard scenes: 8 is the balance (AI spilling
+  14 px past the rider: 18.2 → 0.51 px; matching kit on a shoulder: 0.49 px).
+- **Step 4, fewer AI runs:** while riding the AI runs every 3rd frame (`AI_EVERY_FRAMES`); `person: 'previous'` reuses its last answer.
+  Every frame during setup. Demo rider: processed 29.5 fps = camera, page 256 ms/s (713 at the start), worker path 11.6 ms.
+- `tests/edgeAccuracy.test.ts` holds the limits: a change may beat them, never lose to them. Real AI errors and real camera noise
+  are still unknown; if kit gets notched at the edge on the bike, lower `PERSON_INSET_PX`.
