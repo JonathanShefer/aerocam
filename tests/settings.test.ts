@@ -118,9 +118,10 @@ describe('settings', () => {
     expect(s.training.redAbovePct).toBe(10);
   });
 
-  it('keeps a known theme and ignores unknown ones', () => {
-    expect(parseSettings(JSON.stringify({ theme: 'arctic' })).theme).toBe('arctic');
-    expect(parseSettings(JSON.stringify({ theme: 'neon' })).theme).toBe('indigo');
+  it('keeps a valid guide card position and ignores a broken one', () => {
+    expect(parseSettings(JSON.stringify({ coachPosition: { x: 0.2, y: 0.7 } })).coachPosition).toEqual({ x: 0.2, y: 0.7 });
+    expect(parseSettings(JSON.stringify({ coachPosition: { x: 4, y: 0.7 } })).coachPosition).toBeNull();
+    expect(parseSettings(JSON.stringify({ coachPosition: 'left' })).coachPosition).toBeNull();
   });
 
   it('keeps valid physics numbers and rejects nonsense', () => {

@@ -48,7 +48,7 @@ const DEMO_MOUNT_DELAY_MS = 2500;
 const BACKGROUND_COUNTDOWN_S = 10;
 /** Proposed base bar line when no marker is in view (share of the frame height). */
 const DEFAULT_BAR_V = 0.55;
-const APP_THEME = 'indigo';
+const APP_THEME = 'aero';
 /** Longest exit transition of the coach card (styles.css). */
 const COACH_EXIT_MS = 320;
 const HAND_COMMAND_LABELS: Record<HandCommand, string> = {
@@ -161,7 +161,6 @@ export function App({ start = null }: { start?: StartChoice | null }) {
   statsRef.current = stats;
 
   // Color theme: CSS tokens keyed on <html data-aero-theme> (not data-theme: hosts like claude.ai set that one).
-  // One look for everyone (user decision 2026-11-03): the theme is no longer picked in Settings.
   useEffect(() => {
     document.documentElement.dataset.aeroTheme = APP_THEME;
   }, []);
@@ -895,6 +894,8 @@ export function App({ start = null }: { start?: StartChoice | null }) {
               onAction={onGuideAction}
               onBack={onGuideBack}
               onNext={onGuideNext}
+              position={settings.coachPosition}
+              onMove={(coachPosition) => updateSettings({ coachPosition })}
               secondary={
                 shownGuide.step === 'bar' && barDraftV !== null && markerTopV !== null
                   ? { label: 'Back to the marker', onClick: () => setBarDraftV(null) }

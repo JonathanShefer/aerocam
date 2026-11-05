@@ -245,7 +245,7 @@ The app must be **simple for regular riders**, not a dev tool.
 - Top bar: brand, Full screen, ⚙ Settings. Keys still work (F, G, M, B, R, V, Esc).
 - **Look (2026-11-02):** Apple-style frosted glass (backdrop blur + saturate) over a soft gradient,
   SF system font, sentence-case labels, tight tracking on big numbers. 5 themes as CSS tokens on
-  `<html data-theme>` (Indigo Dusk default — the user's pick, Midnight Tech, Warm Tech Blue = the user's palette, Graphite, Arctic
+  `<html data-theme>` (superseded by Graphite cyan, see §7r; Indigo Dusk was the pick, Midnight Tech, Warm Tech Blue = the user's palette, Graphite, Arctic
   Frost, Indigo Dusk), picked in ⚙ Settings → Theme. Accent is blue in every theme: **green is
   reserved for "on target"** (zones and tone-good use their own tokens). Preview canvas (no camera):
   https://claude.ai/artifact/Xenbb7QWi721kdLroqEq6w — the user picked Indigo Dusk.
@@ -634,3 +634,14 @@ warning level, background adaptation over a long ride, Settings → Your data �
   Every frame during setup. Demo rider: processed 29.5 fps = camera, page 256 ms/s (713 at the start), worker path 11.6 ms.
 - `tests/edgeAccuracy.test.ts` holds the limits: a change may beat them, never lose to them. Real AI errors and real camera noise
   are still unknown; if kit gets notched at the edge on the bike, lower `PERSON_INSET_PX`.
+
+## 7r. Graphite cyan look, movable guide card (2026-11-05, user's pick, not checked with a real camera)
+
+- The user found the camera screen old and stuck. After Vault / Pulse (ui-ux-pro-max demos) and six palettes from Figma and Behance, the
+  pick is **Graphite cyan** (Behance, Dumma Branding): base `#2A2F3D`, accent `#00F2FF` with dark text on it, white text, 20 px blur,
+  16 px windows, 10 px buttons, Space Grotesk for numbers and titles, DM Sans for the rest (`@fontsource-variable/*`, bundled, nothing
+  loads from the web). This replaces Indigo Dusk and §6a's look. Green stays reserved for "on target". One look, no picker.
+- Guide card: drag it anywhere, or use the arrow keys on its handle; double-click puts it back. `coachPosition` (share of the stage) is
+  saved; `ui/cardPlacement.ts` keeps it whole on the stage after a resize or a taller step.
+- ui-ux-pro-max is installed in `~/.claude/skills` without its tests. SkillSpector said 100 / do not install, but every HIGH was a false
+  alarm (the word "password" in a design table, `.env` advice, test code); its own design-system picks did not fit.

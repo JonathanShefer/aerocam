@@ -2,6 +2,8 @@ import { StrictMode } from 'react';
 import { createRoot } from 'react-dom/client';
 import { App } from './ui/App';
 import { ErrorBoundary } from './ui/components/ErrorBoundary';
+import '@fontsource-variable/dm-sans/index.css';
+import '@fontsource-variable/space-grotesk/index.css';
 import './ui/styles.css';
 import { installConsoleRelay } from './devConsoleRelay';
 import { INTRO_PATH, shouldShowIntro, startChoiceFrom } from './ui/startChoice';

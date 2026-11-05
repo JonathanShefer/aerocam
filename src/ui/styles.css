@@ -12,148 +12,44 @@
   --zone-yellow: rgb(250, 204, 21);
   --zone-red: rgb(239, 68, 68);
   --blur: blur(28px) saturate(180%);
-  font-family: -apple-system, BlinkMacSystemFont, 'SF Pro Text', 'Helvetica Neue', Inter, system-ui, sans-serif;
+  --font-body: -apple-system, BlinkMacSystemFont, 'SF Pro Text', 'Helvetica Neue', Inter, system-ui, sans-serif;
+  --font-display: var(--font-body);
+  font-family: var(--font-body);
   -webkit-font-smoothing: antialiased;
   color: var(--text);
   background: var(--bg);
 }
 
-/* Midnight Tech: Warm Tech Blue's blues, at night. */
-:root[data-aero-theme='midnight'] {
-  color-scheme: dark;
-  --bg: #050914;
-  --bg-image: radial-gradient(1200px 600px at 85% -10%, #16284a 0%, rgba(22, 40, 74, 0) 60%),
-    linear-gradient(160deg, #0b1222 0%, #050914 100%);
-  --panel: rgba(20, 32, 58, 0.55);
-  --panel-strong: rgba(18, 30, 56, 0.78);
-  --panel-edge: rgba(255, 255, 255, 0.1);
-  --hair: rgba(255, 255, 255, 0.09);
-  --text: #eaf1fb;
-  --text-2: #c9d4e5;
-  --muted: #93a1b9;
-  --accent: #2563eb;
-  --accent-hover: #3b74f0;
-  --accent-ink: #7ea8ff;
-  --accent-text: #ffffff;
-  --accent-soft: rgba(37, 99, 235, 0.16);
-  --btn: rgba(255, 255, 255, 0.06);
-  --btn-hover: rgba(255, 255, 255, 0.11);
-  --field: rgba(0, 0, 0, 0.28);
-  --overlay: rgba(8, 14, 28, 0.72);
-  --shadow: 0 24px 60px rgba(0, 0, 0, 0.45);
-  --good-ink: #4ade80;
-  --warn-ink: #facc15;
-  --bad-ink: #f87171;
-}
-
-:root[data-aero-theme='warm'] {
-  color-scheme: light;
-  --bg: #f7f9fc;
-  --bg-image: radial-gradient(1200px 600px at 85% -10%, #dce8f7 0%, rgba(220, 232, 247, 0) 60%),
-    linear-gradient(160deg, #f7f9fc 0%, #e7eff8 100%);
-  --panel: rgba(255, 255, 255, 0.58);
-  --panel-strong: rgba(255, 255, 255, 0.82);
-  --panel-edge: rgba(255, 255, 255, 0.85);
-  --hair: rgba(18, 59, 102, 0.12);
-  --text: #020826;
-  --text-2: #123b66;
-  --muted: #4a5b73;
-  --accent: #2563eb;
-  --accent-hover: #1d4ed8;
-  --accent-ink: #1d4ed8;
-  --accent-text: #ffffff;
-  --accent-soft: rgba(37, 99, 235, 0.1);
-  --btn: rgba(231, 239, 248, 0.8);
-  --btn-hover: #dbe7f5;
-  --field: rgba(255, 255, 255, 0.85);
-  --overlay: rgba(247, 249, 252, 0.8);
-  --shadow: 0 18px 50px rgba(18, 59, 102, 0.14);
-  --good-ink: #15803d;
-  --warn-ink: #a16207;
-  --bad-ink: #b91c1c;
-}
-
-:root[data-aero-theme='graphite'] {
-  color-scheme: dark;
-  --bg: #0e0e10;
-  --bg-image: radial-gradient(1200px 600px at 85% -10%, #2a2a2e 0%, rgba(42, 42, 46, 0) 60%),
-    linear-gradient(160deg, #1c1c1e 0%, #0e0e10 100%);
-  --panel: rgba(44, 44, 48, 0.55);
-  --panel-strong: rgba(40, 40, 44, 0.8);
-  --panel-edge: rgba(255, 255, 255, 0.12);
-  --hair: rgba(255, 255, 255, 0.09);
-  --text: #f5f5f7;
-  --text-2: #d2d2d7;
-  --muted: #a1a1a6;
-  --accent: #0071e3;
-  --accent-hover: #0a7ff0;
-  --accent-ink: #4da3ff;
-  --accent-text: #ffffff;
-  --accent-soft: rgba(0, 113, 227, 0.18);
-  --btn: rgba(255, 255, 255, 0.07);
-  --btn-hover: rgba(255, 255, 255, 0.12);
-  --field: rgba(0, 0, 0, 0.3);
-  --overlay: rgba(22, 22, 24, 0.72);
-  --shadow: 0 24px 60px rgba(0, 0, 0, 0.5);
-  --good-ink: #4ade80;
-  --warn-ink: #facc15;
-  --bad-ink: #f87171;
-}
-
-:root[data-aero-theme='arctic'] {
-  color-scheme: light;
-  --bg: #f4f8fb;
-  --bg-image: radial-gradient(1200px 600px at 85% -10%, #cdeaf7 0%, rgba(205, 234, 247, 0) 60%),
-    linear-gradient(160deg, #f4f8fb 0%, #dde9f1 100%);
-  --panel: rgba(255, 255, 255, 0.55);
-  --panel-strong: rgba(255, 255, 255, 0.82);
-  --panel-edge: rgba(255, 255, 255, 0.85);
-  --hair: rgba(12, 74, 110, 0.12);
-  --text: #0b1f2e;
-  --text-2: #0c4a6e;
-  --muted: #46606f;
-  --accent: #0369a1;
-  --accent-hover: #075985;
-  --accent-ink: #0369a1;
-  --accent-text: #ffffff;
-  --accent-soft: rgba(3, 105, 161, 0.1);
-  --btn: rgba(221, 233, 241, 0.8);
-  --btn-hover: #d0e2ee;
-  --field: rgba(255, 255, 255, 0.85);
-  --overlay: rgba(244, 248, 251, 0.8);
-  --shadow: 0 18px 50px rgba(12, 74, 110, 0.14);
-  --good-ink: #15803d;
-  --warn-ink: #a16207;
-  --bad-ink: #b91c1c;
-}
-
-/* Indigo Dusk (default, the user's pick). */
+/* The app's look: Graphite cyan. Accents stay clear of the zones' green, yellow and red. */
 :root,
-:root[data-aero-theme='indigo'] {
+:root[data-aero-theme='aero'] {
   color-scheme: dark;
-  --bg: #0a0918;
-  --bg-image: radial-gradient(1200px 600px at 85% -10%, #2b2766 0%, rgba(43, 39, 102, 0) 60%),
-    linear-gradient(160deg, #16142e 0%, #0a0918 100%);
-  --panel: rgba(36, 32, 74, 0.55);
-  --panel-strong: rgba(32, 28, 68, 0.8);
-  --panel-edge: rgba(255, 255, 255, 0.11);
-  --hair: rgba(255, 255, 255, 0.09);
-  --text: #eeedfb;
-  --text-2: #d0cef0;
-  --muted: #a7a4cc;
-  --accent: #4f46e5;
-  --accent-hover: #5b53ee;
-  --accent-ink: #a5b4fc;
-  --accent-text: #ffffff;
-  --accent-soft: rgba(79, 70, 229, 0.2);
+  --bg: #2a2f3d;
+  --bg-image: linear-gradient(160deg, #303646 0%, #2a2f3d 100%);
+  --panel: rgba(42, 47, 61, 0.8);
+  --panel-strong: rgba(42, 47, 61, 0.91);
+  --panel-edge: rgba(0, 242, 255, 0.3);
+  --hair: rgba(255, 255, 255, 0.12);
+  --text: #ffffff;
+  --text-2: #e2e6ee;
+  --muted: #aeb5c4;
+  --accent: #00f2ff;
+  --accent-hover: #5cf7ff;
+  --accent-ink: #00f2ff;
+  --accent-text: #2a2f3d;
+  --accent-soft: rgba(0, 242, 255, 0.16);
   --btn: rgba(255, 255, 255, 0.07);
   --btn-hover: rgba(255, 255, 255, 0.12);
   --field: rgba(0, 0, 0, 0.28);
-  --overlay: rgba(16, 14, 34, 0.72);
-  --shadow: 0 24px 60px rgba(0, 0, 0, 0.5);
+  --overlay: rgba(42, 47, 61, 0.91);
+  --shadow: 0 4px 6px -1px rgba(0, 0, 0, 0.4), 0 2px 4px -2px rgba(0, 0, 0, 0.3);
   --good-ink: #4ade80;
   --warn-ink: #facc15;
   --bad-ink: #f87171;
+  --blur: blur(20px);
+  --radius: 16px;
+  --font-body: 'DM Sans Variable', system-ui, sans-serif;
+  --font-display: 'Space Grotesk Variable', system-ui, sans-serif;
 }
 
 * {
@@ -173,7 +69,7 @@ body {
   background-image: var(--bg-image);
   background-attachment: fixed;
   color: var(--text);
-  font-family: -apple-system, BlinkMacSystemFont, 'SF Pro Text', 'Helvetica Neue', Inter, system-ui, sans-serif;
+  font-family: var(--font-body);
   font-size: 16px;
 }
 
@@ -2643,4 +2539,74 @@ a,
   .coach-nav {
     margin-bottom: 6px;
   }
+}
+
+/* Guide card: drag it anywhere, the handle on top shows that it moves. */
+.coach {
+  cursor: grab;
+  touch-action: none;
+  user-select: none;
+  -webkit-user-select: none;
+}
+
+.coach:active {
+  cursor: grabbing;
+}
+
+.coach button {
+  cursor: pointer;
+}
+
+.coach[data-moved] {
+  z-index: 6;
+  bottom: auto;
+  translate: -50% -50%;
+  transform-origin: 50% 50%;
+}
+
+.coach-grip {
+  display: block;
+  width: 64px;
+  height: 18px;
+  margin: -6px auto 2px;
+  padding: 0;
+  border: 0;
+  background: none;
+  cursor: grab !important;
+}
+
+.coach-grip span {
+  display: block;
+  width: 44px;
+  height: 4px;
+  margin: 0 auto;
+  border-radius: 2px;
+  background: var(--muted);
+}
+
+.coach-grip:focus-visible {
+  outline: 2px solid var(--accent-ink);
+  outline-offset: 2px;
+  border-radius: 6px;
+}
+
+/* Dark windows with clear edges, in place of the thin frosted sheet. */
+.coach {
+  width: min(760px, calc(100% - 32px));
+  padding: 14px 24px 20px;
+  border-radius: var(--radius);
+  background: var(--panel-strong);
+  -webkit-backdrop-filter: var(--blur);
+  backdrop-filter: var(--blur);
+  text-shadow: none;
+  box-shadow: var(--shadow);
+}
+
+:is(.hud-value, .hud-hold-value, .hud-badge-value, .coach-title, .focus-count, .sheet h2) {
+  font-family: var(--font-display);
+  letter-spacing: -0.01em;
+}
+
+.btn {
+  border-radius: 10px;
 }

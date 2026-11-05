@@ -49,7 +49,7 @@ describe('backup', () => {
   it('restores positions (mask and snapshot), sessions and settings', async () => {
     const snapshot = new Blob([Uint8Array.from([0xff, 0xd8, 0xff])], { type: 'image/jpeg' });
     const p = { ...positionFromRecording(rec, 'Aero 1', snapshot, 1_700_000_000_000), id: 'p1' };
-    const text = await buildBackup([p], [session], { ...DEFAULT_SETTINGS, theme: 'graphite' });
+    const text = await buildBackup([p], [session], { ...DEFAULT_SETTINGS, mirror: false });
     const back = parseBackup(text);
     if ('error' in back) throw new Error(back.error);
     expect(back.skipped).toBe(0);
@@ -57,7 +57,7 @@ describe('backup', () => {
     expect(back.positions[0]!.steadiness).toBe(0.008);
     expect(new Uint8Array(await back.positions[0]!.snapshot!.arrayBuffer())).toEqual(Uint8Array.from([0xff, 0xd8, 0xff]));
     expect(back.sessions).toEqual([session]);
-    expect(back.settings?.theme).toBe('graphite');
+    expect(back.settings?.mirror).toBe(false);
   });
 
   it('refuses files that are not backups and skips broken records', async () => {
