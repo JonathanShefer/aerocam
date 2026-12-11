@@ -43,7 +43,7 @@ import { handsFreeOutcome, HANDS_FREE_RETRY_TEXT, targetLockReason } from './tar
 import { VisionPipeline } from '../vision/pipeline';
 import { widgetView } from './widgetView';
 import { roiBigEnough } from '../vision/roi';
-import { useWidgetRelay } from './useWidgetRelay';
+import { miniWindowUsed, openMiniWindow, useWidgetRelay } from './useWidgetRelay';
 
 /** Hosted demo build: start with the demo rider when no camera was chosen. */
 const DEMO_BUILD = import.meta.env.VITE_DEMO === '1';
@@ -608,18 +608,7 @@ export function App({ start = null }: { start?: StartChoice | null }) {
   // Floating widget: the ride numbers in a small always-on-top window while another app is in front.
   const miniView = widgetView(sessionRunning, trainingReading?.hold ?? null, trainingReading?.zone ?? null);
   // The same numbers for the native Mac mini window, which stays on top of full-screen apps.
-  useWidgetRelay(miniView, {
-    target: activeTarget?.name ?? null,
-    zone: trainingReading?.zone ?? null,
-    delta: trainingReading?.delta ?? null,
-    wholeDelta: trainingReading?.wholeDelta ?? null,
-    kind: trainingReading?.kind ?? null,
-    onBreak: trainingReading?.onBreak ?? null,
-    recording: trainingReading?.recorder ?? null,
-    camera: vision ? [vision.processingWidth, vision.processingHeight] : null,
-    targetCamera: activeTarget ? [activeTarget.cameraWidth, activeTarget.cameraHeight] : null,
-    scale: vision?.metersPerPixel ?? null,
-  });
+  const miniRelay = useWidgetRelay(miniView);
   // Cues only while a session runs: never while setting up or recording targets.
   useCues(
     sessionRunning && trainingReading && trainingReading.zone !== null ? trainingReading.hold.outOfGreenMs : null,
@@ -645,6 +634,8 @@ export function App({ start = null }: { start?: StartChoice | null }) {
     training.resetHold();
     setRevisit(null);
     setSessionRunning(true);
+    // Used before: the mini window comes up with the ride, ready to sit over a full-screen video.
+    if (miniRelay.available && miniWindowUsed()) openMiniWindow();
   };
   // Autosave: a closed lid, a crash or a reload mid-ride keeps all but the last half minute.
   useEffect(() => {
@@ -955,17 +946,17 @@ export function App({ start = null }: { start?: StartChoice | null }) {
                 <span className="visually-hidden">Minimal view</span>
               </button>
             )}
-            <button
-              className="dock-btn"
-              onClick={() => {
+            {miniRelay.available && (
+              <button
+                className="dock-btn"
                 // Opens the AeroCam Mini Mac app (tools/mini), which stays on top of full-screen apps.
-                window.location.href = 'aerocam-mini://open';
-              }}
-              title="Mini window: your numbers in a small Mac window that stays on top of full-screen Netflix, YouTube and Rouvy"
-            >
-              <Icon name="popout" size={18} />
-              <span>Mini window</span>
-            </button>
+                onClick={openMiniWindow}
+                title="Mini window: your numbers in a small Mac window that stays on top of full-screen Netflix, YouTube and Rouvy"
+              >
+                <Icon name="popout" size={18} />
+                <span>Mini window</span>
+              </button>
+            )}
             <button
               className={`dock-btn${sheet === 'positions' ? ' on' : ''}`}
               aria-pressed={sheet === 'positions'}

@@ -673,8 +673,9 @@ warning level, background adaptation over a long ride, Settings → Your data �
 - **Mini window over full screen:** browser Picture-in-Picture (document and video) does not show over a macOS full-screen
   video. What works: the native panel `tools/mini/AeroCamMini.swift` (NSPanel, `.screenSaver` level, `canJoinAllSpaces` +
   `fullScreenAuxiliary`). `npm run mini` builds `tools/mini/AeroCam Mini.app` (git-ignored) and registers `aerocam-mini://`;
-  the dock's Mini window button opens it. The page POSTs its numbers (`widgetView` + a small `debug` object) to
+  the dock's Mini window button opens it. The page POSTs its numbers (`widgetView`) to
   `/__aerocam/widget` on its own dev / preview server (localhost only, numbers only); the app polls it. A riding page wins
-  over an idle one. Checked by the user over full-screen YouTube. Open: whether Chrome slows the camera when hidden.
+  over an idle one. The button shows only where the relay answers (not on the public site / demo); once used, the mini
+  window opens by itself at each ride start. Checked by the user over full-screen YouTube. Open: whether Chrome slows the camera when hidden.
 - **"Always paused" bug:** a saved area to measure of 25 % × 18 % at the bottom of the frame left almost no rider →
   −97 % → paused. Areas under 15 % of the frame (`MIN_ROI_AREA`) are not saved and are ignored when loaded.

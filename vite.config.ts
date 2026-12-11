@@ -23,7 +23,7 @@ function browserConsoleLog(): Plugin {
  */
 function widgetRelay(): Plugin {
   // Latest numbers per open AeroCam page; a page that is riding wins over one that is not.
-  const pages = new Map<string, { view: { state?: string }; debug: unknown; at: number }>();
+  const pages = new Map<string, { view: { state?: string }; at: number }>();
   const handler = (req: import('node:http').IncomingMessage, res: import('node:http').ServerResponse, next: () => void) => {
     if (!req.url?.startsWith('/__aerocam/widget')) return next();
     const local = ['127.0.0.1', '::1', '::ffff:127.0.0.1'].includes(req.socket.remoteAddress ?? '');
@@ -39,9 +39,9 @@ function widgetRelay(): Plugin {
       });
       req.on('end', () => {
         try {
-          const { page, view, debug } = JSON.parse(body) as { page?: unknown; view?: { state?: string }; debug?: unknown };
+          const { page, view } = JSON.parse(body) as { page?: unknown; view?: { state?: string } };
           if (typeof page !== 'string' || typeof view !== 'object' || view === null) throw new Error('bad');
-          pages.set(page.slice(0, 40), { view, debug: debug ?? null, at: Date.now() });
+          pages.set(page.slice(0, 40), { view, at: Date.now() });
           res.statusCode = 204;
         } catch {
           res.statusCode = 400;
@@ -56,7 +56,7 @@ function widgetRelay(): Plugin {
     for (const [id, p] of pages) if (now - p.at > 10_000) pages.delete(id);
     const all = [...pages.values()].sort((a, b) => b.at - a.at);
     const pick = all.find((p) => p.view.state !== 'idle') ?? all[0];
-    res.end(JSON.stringify({ ageMs: pick ? now - pick.at : null, view: pick?.view ?? {}, debug: pick?.debug ?? null }));
+    res.end(JSON.stringify({ ageMs: pick ? now - pick.at : null, view: pick?.view ?? {} }));
   };
   return {
     name: 'aerocam-widget-relay',
