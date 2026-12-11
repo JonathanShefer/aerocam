@@ -5,6 +5,7 @@ import { KIND_LABELS } from '../../metrics/positionKind';
 import { coachCue, cueText, type CueKind } from '../../metrics/coachCue';
 import { Icon, type IconName } from './Icon';
 import { CELL_CSS, ZONE_CSS } from '../zoneColor';
+import { BREAK_SUB_TEXT, NEW_BEST_TEXT, ridingShapeStat, zoneBadge } from '../hudRiding';
 
 interface Props {
   reading: TrainingReading;
@@ -18,6 +19,8 @@ interface Props {
   detectionChanged: boolean;
   /** The setup guide or a countdown is talking: hide cues and notes so only one voice speaks. */
   quiet?: boolean;
+  /** A session is running: only position, in position and the cue, large and readable from the saddle. */
+  riding?: boolean;
 }
 
 const PAUSED_CSS = 'rgba(148, 163, 184, 0.35)';
@@ -54,7 +57,7 @@ function sideways(px: number | null, mpp: number | null): string {
  * Over the video while a target is active: how far you are from your most compact position,
  * and in which direction. Five-minute zone strip at the bottom.
  */
-export function TrainingHud({ reading, strip, targetName, metersPerPixel: barsScale, depth, detectionChanged, quiet = false }: Props) {
+export function TrainingHud({ reading, strip, targetName, metersPerPixel: barsScale, depth, detectionChanged, quiet = false, riding = false }: Props) {
   const { delta, zone, hold, shape } = reading;
   // Head, shoulders and elbows sit behind the bars: farther away, so each pixel there is longer.
   const metersPerPixel = barsScale === null ? null : barsScale * depth;
@@ -66,56 +69,74 @@ export function TrainingHud({ reading, strip, targetName, metersPerPixel: barsSc
   // Out of green on the extensions: say what moved, with an arrow pointing the way back.
   const cue = live && zone !== 'green' && reading.kind !== 'basebar' ? coachCue(shape, metersPerPixel) : null;
 
+  const badge = zoneBadge(live ? zone : null);
+  const only = riding ? ridingShapeStat(cue?.kind ?? null) : null;
+
   return (
     <>
-      <div className="hud-top">
+      <div className="hud-top" data-riding={riding || undefined}>
         <div className="hud-bar">
           <HudStat
             label={`Position vs ${targetName}${reading.basis === 'upper' ? ' · upper body' : ''}`}
             value={measured ? percentText(delta?.delta ?? null) : '–'}
             className={zoneClass}
             big
+            badge={badge}
           />
-          <HudStat
-            label="Frontal area → CdA"
-            value={measured ? percentText(reading.wholeDelta) : '–'}
-            title="Whole silhouette vs the target. CdA changes by about the same % (Cd assumed unchanged)."
-          />
-          <span className="hud-sep" />
+          {!riding && (
+            <>
+              <HudStat
+                label="Frontal area → CdA"
+                value={measured ? percentText(reading.wholeDelta) : '–'}
+                title="Whole silhouette vs the target. CdA changes by about the same % (Cd assumed unchanged)."
+              />
+              <span className="hud-sep" />
+            </>
+          )}
           {shape && measured ? (
             <>
-              <HudStat label="Head" value={signed(shape.upPx, metersPerPixel)} title="Top of the head vs the bars line, compared with the target" />
-              <HudStat
-                label="Sideways"
-                value={sideways(shape.sideRightPx, metersPerPixel)}
-                title="Centre of the upper body, your own left / right; camera moves are cancelled by the marker"
-              />
-              <HudStat label="Width" value={signed(shape.widthPx, metersPerPixel)} title="Widest point above the bars: shoulders or elbows" />
+              {(!riding || only === 'head') && (
+                <HudStat label="Head" value={signed(shape.upPx, metersPerPixel)} title="Top of the head vs the bars line, compared with the target" />
+              )}
+              {(!riding || only === 'sideways') && (
+                <HudStat
+                  label="Sideways"
+                  value={sideways(shape.sideRightPx, metersPerPixel)}
+                  title="Centre of the upper body, your own left / right; camera moves are cancelled by the marker"
+                />
+              )}
+              {(!riding || only === 'width') && (
+                <HudStat label="Width" value={signed(shape.widthPx, metersPerPixel)} title="Widest point above the bars: shoulders or elbows" />
+              )}
             </>
           ) : (
-            <HudStat label="Direction" value="–" title="Record a new target to see head, sideways and width" />
+            !riding && <HudStat label="Direction" value="–" title="Record a new target to see head, sideways and width" />
           )}
-          <span className="hud-sep" />
-          <HudStat
-            label="Time in green"
-            value={formatDuration(hold.greenMs)}
-            unit={hold.activeMs > 0 ? `${Math.round(hold.greenShare * 100)}%` : undefined}
-          />
+          {!riding && (
+            <>
+              <span className="hud-sep" />
+              <HudStat
+                label="Time in green"
+                value={formatDuration(hold.greenMs)}
+                unit={hold.activeMs > 0 ? `${Math.round(hold.greenShare * 100)}%` : undefined}
+              />
+            </>
+          )}
         </div>
-        <InPosition hold={hold} kind={reading.kind} perfect={zone === 'green'} />
+        <InPosition hold={hold} kind={reading.kind} perfect={zone === 'green'} riding={riding} />
       </div>
       {!quiet && (
         <>
           {cue && (
             <div className={`hud-cue zone-${zone}`} role="status">
-              <Icon name={CUE_ICON[cue.kind]} size={28} />
+              <Icon name={CUE_ICON[cue.kind]} size={riding ? 44 : 28} />
               {cueText(cue)}
             </div>
           )}
           {!cue && reading.newBest && (
             <div className="hud-cue hud-cue-best" role="status">
               <Icon name="star" size={24} />
-              More compact than your target for 30 s — press T to record it
+              {NEW_BEST_TEXT}
             </div>
           )}
           {apart && !live && !reading.onBreak && (
@@ -127,7 +148,7 @@ export function TrainingHud({ reading, strip, targetName, metersPerPixel: barsSc
           {reading.onBreak ? (
             <div className="hud-paused">
               Break — not counted
-              <span className="hud-paused-sub">Back in green for 2 s ends it · P</span>
+              <span className="hud-paused-sub">{BREAK_SUB_TEXT}</span>
             </div>
           ) : (
             !measured && <div className="hud-paused">Paused — get back on the bike in view</div>
@@ -149,7 +170,7 @@ export function TrainingHud({ reading, strip, targetName, metersPerPixel: barsSc
 }
 
 /** The headline: share of the riding time not in red (green + yellow), with the zone split under it. */
-function InPosition({ hold, kind, perfect }: { hold: HoldSummary; kind: TrainingReading['kind']; perfect: boolean }) {
+function InPosition({ hold, kind, perfect, riding }: { hold: HoldSummary; kind: TrainingReading['kind']; perfect: boolean; riding: boolean }) {
   const counted = hold.activeMs > 0;
   const split = (ms: number) => `${counted ? (100 * ms) / hold.activeMs : 0}%`;
   return (
@@ -172,13 +193,17 @@ function InPosition({ hold, kind, perfect }: { hold: HoldSummary; kind: Training
         <span style={{ width: split(hold.yellowMs), background: ZONE_CSS.yellow }} />
         <span style={{ width: split(hold.redMs), background: ZONE_CSS.red }} />
       </div>
-      <span className="hud-unit">
-        {formatDuration(hold.greenMs + hold.yellowMs)} of {formatDuration(hold.activeMs)}
-      </span>
-      <span className="hud-unit" title="Time in green without a break, and the longest so far">
-        Green streak {formatDuration(hold.currentGreenStreakMs)} · best {formatDuration(hold.bestGreenStreakMs)}
-      </span>
-      {hold.kindMs.basebar + hold.kindMs.climb > 0 && (
+      {!riding && (
+        <>
+          <span className="hud-unit">
+            {formatDuration(hold.greenMs + hold.yellowMs)} of {formatDuration(hold.activeMs)}
+          </span>
+          <span className="hud-unit" title="Time in green without a break, and the longest so far">
+            Green streak {formatDuration(hold.currentGreenStreakMs)} · best {formatDuration(hold.bestGreenStreakMs)}
+          </span>
+        </>
+      )}
+      {!riding && hold.kindMs.basebar + hold.kindMs.climb > 0 && (
         <span className="hud-unit hud-kinds">
           Aero {formatDuration(hold.kindMs.aero)}
           {hold.kindMs.basebar > 0 && ` · Base bar ${formatDuration(hold.kindMs.basebar)}`}
@@ -196,9 +221,10 @@ interface StatProps {
   className?: string;
   title?: string;
   big?: boolean;
+  badge?: { glyph: string; word: string } | null;
 }
 
-function HudStat({ label, value, unit, className, title, big }: StatProps) {
+function HudStat({ label, value, unit, className, title, big, badge }: StatProps) {
   return (
     <div className={`hud-stat ${className ?? ''}${big ? ' hud-big' : ''}`} title={title}>
       <span className="hud-label">{label}</span>
@@ -206,6 +232,11 @@ function HudStat({ label, value, unit, className, title, big }: StatProps) {
         {value}
         {unit && <span className="hud-unit"> {unit}</span>}
       </span>
+      {badge && (
+        <span className="hud-badge-word">
+          <span aria-hidden>{badge.glyph}</span> {badge.word}
+        </span>
+      )}
     </div>
   );
 }

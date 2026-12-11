@@ -1,8 +1,9 @@
-import { useMemo, useState } from 'react';
+import { memo, useMemo, useState } from 'react';
 import { Icon } from './Icon';
 import { formatDuration } from '../../metrics/holdTracker';
 import { signedPercent } from '../../metrics/percent';
 import { analyzeSession, sessionToCsv, STOP_TRIM_S, timeBreakdown, type SessionRecord, type TimeUse } from '../../metrics/session';
+import { sessionVerdict } from '../../metrics/sessionVerdict';
 import { downloadFile } from '../../storage/sessions';
 import { CELL_CSS } from '../zoneColor';
 
@@ -123,7 +124,7 @@ const TIME_USE: { use: Exclude<TimeUse, 'aero'>; label: string; color: string }[
   { use: 'other', label: 'Other', color: 'var(--panel-edge)' },
 ];
 
-/** The headline: how long the session was, how much of it in aero, and where the rest went. */
+/** How long the session was and where every second went (under Details). */
 function TimeUseView({ session }: { session: SessionRecord }) {
   const b = timeBreakdown(session);
   const share = (sec: number) => (b.totalS > 0 ? sec / b.totalS : 0);
@@ -134,12 +135,6 @@ function TimeUseView({ session }: { session: SessionRecord }) {
         <div>
           <span className="stat-label">Session</span>
           <span className="time-use-big">{formatDuration(b.totalS * 1000)}</span>
-        </div>
-        <div>
-          <span className="stat-label">In aero</span>
-          <span className="time-use-big">
-            {formatDuration(b.s.aero * 1000)} <span className="time-use-pct">{pct(share(b.s.aero))}</span>
-          </span>
         </div>
       </div>
       <div className="time-use-bar" role="img" aria-label="Where the session time went">
@@ -165,17 +160,23 @@ function TimeUseView({ session }: { session: SessionRecord }) {
   );
 }
 
-/** After a session: how long and how well the tuck was held. */
-export function SessionSummary({ session, onClose }: { session: SessionRecord; onClose: () => void }) {
-  const a = analyzeSession(session.rows);
+/** After a session: a verdict first, then In position and Perfect aero; everything else under Details. */
+export const SessionSummary = memo(function SessionSummary({
+  session,
+  previous,
+  onClose,
+}: {
+  session: SessionRecord;
+  previous: SessionRecord | null;
+  onClose: () => void;
+}) {
+  const a = useMemo(() => analyzeSession(session.rows), [session]);
+  const verdict = useMemo(() => sessionVerdict(session, previous), [session, previous]);
   const name = `aerocam-${new Date(session.startedAt).toISOString().slice(0, 16).replace(':', '')}`;
-  const stats: [string, string][] = [
-    ['In position (not red)', `${formatDuration(a.inPosition * a.activeS * 1000)} · ${pct(a.inPosition)}`],
-    ['Perfect aero (green, of aero time)', a.kindS.aero ? pct(a.perfectAero) : '–'],
+  const stats: [string, string, string?][] = [
+    ['Green / yellow / red', `${pct(a.green)} / ${pct(a.yellow)} / ${pct(a.red)}`],
     ['Breaks (not counted)', a.breaks === 0 ? 'none' : `${a.breaks} · ${formatDuration(a.breakS * 1000)}`],
-    ['Score', a.score === null ? '–' : `${a.score}/100`],
-    ['Time in green', `${formatDuration(a.green * a.activeS * 1000)} · ${pct(a.green)}`],
-    ['Yellow / red', `${pct(a.yellow)} / ${pct(a.red)}`],
+    ['Score', a.score === null ? '–' : `${a.score}/100`, 'Green seconds count in full, yellow seconds count half, red nothing.'],
     ['Longest green streak', formatDuration(a.longestGreenS * 1000)],
     ['First slip after', a.firstSlipS === null ? 'never' : formatDuration(a.firstSlipS * 1000)],
     ['Back to green in', a.meanRecoveryS === null ? '–' : `${a.meanRecoveryS.toFixed(0)} s on average`],
@@ -196,20 +197,37 @@ export function SessionSummary({ session, onClose }: { session: SessionRecord; o
             <Icon name="close" />
           </button>
         </header>
-        <TimeUseView session={session} />
+        {verdict && <p className="session-verdict">{verdict}</p>}
+        <div className="time-use-head">
+          <div>
+            <span className="stat-label">In position</span>
+            <span className="time-use-big">
+              {pct(a.inPosition)} <span className="time-use-pct">{formatDuration(a.inPosition * a.activeS * 1000)}</span>
+            </span>
+          </div>
+          <div>
+            <span className="stat-label" title="Share of your time on the extensions that was green">
+              Perfect aero
+            </span>
+            <span className="time-use-big">{a.kindS.aero ? pct(a.perfectAero) : '–'}</span>
+          </div>
+        </div>
         <p className="hint">
-          Target: {session.targetName ?? 'none'} · in aero = on the extensions, green or yellow
+          Target: {session.targetName ?? 'none'} · in position = green or yellow, not red
         </p>
-        <h3 className="panel-title">Details</h3>
-        <DeltaChart session={session} />
-        <dl className="stat-list session-stats">
-          {stats.map(([k, v]) => (
-            <div key={k} className="session-stat">
-              <dt>{k}</dt>
-              <dd>{v}</dd>
-            </div>
-          ))}
-        </dl>
+        <details className="session-details">
+          <summary className="advanced-summary panel-title">Details</summary>
+          <TimeUseView session={session} />
+          <DeltaChart session={session} />
+          <dl className="stat-list session-stats">
+            {stats.map(([k, v, hint]) => (
+              <div key={k} className="session-stat" title={hint}>
+                <dt>{k}</dt>
+                <dd>{v}</dd>
+              </div>
+            ))}
+          </dl>
+        </details>
         <div className="seg-row">
           <button className="btn" onClick={() => downloadFile(`${name}.csv`, sessionToCsv(session), 'text/csv')}>
             Export CSV
@@ -221,7 +239,7 @@ export function SessionSummary({ session, onClose }: { session: SessionRecord; o
       </div>
     </div>
   );
-}
+});
 
 interface HistoryProps {
   sessions: readonly SessionRecord[];
@@ -253,10 +271,20 @@ export function SessionHistory({ sessions, onOpen, onDelete, onClose }: HistoryP
           <svg className="session-chart" viewBox={`0 0 ${tw} ${th}`} role="img" aria-label="In position and in green per session, oldest to newest">
             <polyline points={line((a) => a.inPosition)} className="chart-line" />
             <polyline points={line((a) => a.green)} className="chart-line chart-line-green" />
-            <text x="4" y="12" className="chart-label">
-              in position (blue) and in green, oldest → newest
-            </text>
           </svg>
+        )}
+        {trend.length > 1 && (
+          <p className="chart-legend">
+            <span className="legend-item">
+              <span className="legend-swatch" aria-hidden />
+              In position
+            </span>
+            <span className="legend-item">
+              <span className="legend-swatch legend-swatch-green" aria-hidden />
+              In green
+            </span>
+            <span className="legend-note">oldest → newest</span>
+          </p>
         )}
         <table className="compare-table">
           <thead>

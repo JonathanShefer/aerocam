@@ -7,6 +7,7 @@ const ACTION_LABELS: Record<GuideAction, string> = {
   capture: 'Capture empty room',
   'confirm-bar': "Yes, that's the base bar",
   'skip-calibration': 'Go on in pixels',
+  'skip-tuning': 'Go on without tuning',
   record: 'Record target',
   'start-session': 'Start the ride',
   retune: 'Tune again',

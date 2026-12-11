@@ -2610,3 +2610,138 @@ a,
 .btn {
   border-radius: 10px;
 }
+
+/* Session summary: verdict, details disclosure, history legend */
+.session-verdict {
+  margin: 0;
+  font-size: 18px;
+  line-height: 1.4;
+  font-weight: 600;
+}
+
+.session-details {
+  display: grid;
+  gap: 12px;
+}
+
+.session-details > summary {
+  cursor: pointer;
+}
+
+.chart-legend {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px 16px;
+  margin: 0;
+  font-size: 13px;
+  color: var(--text-2);
+}
+
+.legend-item {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+}
+
+.legend-swatch {
+  width: 18px;
+  height: 0;
+  border-top: 2px solid var(--accent-ink);
+}
+
+.legend-swatch-green {
+  border-top-color: var(--zone-green);
+  border-top-style: dashed;
+}
+
+.legend-note {
+  margin-left: auto;
+
+/* Zone said in words as well as colour (glyph + word under Position %). */
+.hud-badge-word {
+  font-size: 16px;
+  font-weight: 700;
+  line-height: 1.2;
+  white-space: nowrap;
+}
+
+.zone-green .hud-badge-word {
+  color: var(--good-ink);
+}
+
+.zone-yellow .hud-badge-word {
+  color: var(--warn-ink);
+}
+
+.zone-red .hud-badge-word {
+  color: var(--bad-ink);
+}
+
+/* Riding layout (a session is running): readable from the saddle, ~2 m. Nothing below 16px. */
+.hud-top[data-riding] .hud-label,
+.hud-top[data-riding] .hud-unit,
+.hud-top[data-riding] .hud-kind-tag {
+  font-size: 16px;
+}
+
+.hud-top[data-riding] .hud-big .hud-value {
+  font-size: clamp(64px, 9vw, 140px);
+  line-height: 1;
+}
+
+.hud-top[data-riding] .hud-badge-word {
+  font-size: clamp(20px, 2.4vw, 32px);
+}
+
+.hud-top[data-riding] .hud-stat:not(.hud-big) .hud-value {
+  font-size: clamp(28px, 3.4vw, 48px);
+}
+
+.hud-top[data-riding] .hud-hold {
+  min-width: 0;
+}
+
+.hud-top[data-riding] .hud-hold-value {
+  font-size: clamp(64px, 9vw, 140px);
+}
+
+.hud-top[data-riding] .hud-hold-pct {
+  font-size: clamp(28px, 4vw, 56px);
+}
+
+.hud-top[data-riding] .hud-hold-split {
+  height: 10px;
+}
+
+.stage-area:has(.hud-top[data-riding]) .hud-cue {
+  font-size: 48px;
+  gap: 18px;
+  padding: 16px 32px;
+  white-space: normal;
+  max-width: calc(100% - 48px);
+  text-align: center;
+}
+
+.stage-area:has(.hud-top[data-riding]) .hud-cue-best,
+.stage-area:has(.hud-top[data-riding]) .hud-paused,
+.stage-area:has(.hud-top[data-riding]) .hud-note {
+  font-size: 24px;
+}
+
+.stage-area:has(.hud-top[data-riding]) .hud-paused-sub {
+  font-size: 18px;
+}
+
+.stage-area:has(.hud-top[data-riding]) .hud-strip {
+  height: 28px;
+}
+
+.stage-area:has(.hud-top[data-riding]) .hud-strip-label {
+  font-size: 16px;
+  top: 3px;
+}
+
+.stage-area:has(.hud-top[data-riding]) .hud-cue {
+  bottom: 104px;
+}

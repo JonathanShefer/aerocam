@@ -653,3 +653,15 @@ warning level, background adaptation over a long ride, Settings â†’ Your data â†
   saved; `ui/cardPlacement.ts` keeps it whole on the stage after a resize or a taller step.
 - ui-ux-pro-max is installed in `~/.claude/skills` without its tests. SkillSpector said 100 / do not install, but every HIGH was a false
   alarm (the word "password" in a design table, `.env` advice, test code); its own design-system picks did not fit.
+
+## 7s. Analysis pass with agents (2026-12-11, demo rider only, not checked on the bike)
+
+- Seven logic fixes (51f7f45): marker centre kept through missed detections; end-of-ride red kept; green streaks end on
+  breaks, base bar / climbing and gaps > 3 s (`STREAK_GAP_MS`); upper-body presence judged on the raw frame; target locked
+  during a ride (`ui/targetGuards.ts`); shaky hands-free recordings are not saved (retry sound); restore keeps newer records.
+- Riding HUD (`ui/hudRiding.ts`): during a session only Position % and In position % (large), the zone in words
+  (On target / Slipping / Off target), one cue, the one shape stat the cue is about; no key names.
+- Summary: one-line verdict vs the previous ride with the same target (`metrics/sessionVerdict.ts`), In position + Perfect aero,
+  the rest under Details; an empty ride is not saved.
+- Guide: calibrate step only offers what exists, skipped with marker off and no rulers, moves on after ~10 s without a marker;
+  "Get on" explains after ~20 s and offers "Go on without tuning".

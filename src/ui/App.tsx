@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useRef, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { listCameras, pickDefaultCamera, type CameraDevice } from '../camera/devices';
 import { ScreenWakeLock } from '../camera/wakeLock';
 import { DEMO_CAMERA_ID, DEMO_CAMERA_LABEL, type DemoPose } from '../camera/demoCamera';
@@ -19,6 +19,7 @@ import { Icon } from './components/Icon';
 import { CoachCard } from './components/CoachCard';
 import { FocusOverlay, type Focus } from './components/FocusOverlay';
 import { Sheet } from './components/Sheet';
+import { useSecondsWhile } from './useSecondsWhile';
 import { guideStep, shownStep, stepBack, stepForward, type GuideAction, type GuideInput, type GuideStepId } from './guideFlow';
 import { usePresence } from './usePresence';
 import { CameraProblemView } from './components/CameraProblemView';
@@ -29,6 +30,7 @@ import { SettingsDrawer, type SegmenterStatus } from './components/SettingsDrawe
 import { CompareView } from './components/CompareView';
 import { TargetSection, type PendingTarget } from './components/TargetSection';
 import { TrainingHud } from './components/TrainingHud';
+import { findPreviousSession } from '../metrics/sessionVerdict';
 import { SessionHistory, SessionSection, SessionSummary } from './components/SessionViews';
 import { useCues } from './useCues';
 import { useCamera } from './useCamera';
@@ -635,15 +637,26 @@ export function App({ start = null }: { start?: StartChoice | null }) {
   }, [sessionRunning, recorder, failed, queueSessionWrite]);
   // Stop is pressed off the bike: the last seconds (climbing off, walking over) are left out.
   const stopSession = () => {
-    const record = recorder.stop(performance.now(), sessionIdRef.current ?? `ses-${Date.now().toString(36)}`, STOP_TRIM_S);
+    const id = sessionIdRef.current ?? `ses-${Date.now().toString(36)}`;
+    const record = recorder.stop(performance.now(), id, STOP_TRIM_S);
     sessionIdRef.current = null;
     setSessionRunning(false);
     if (!record) return;
+    if (record.rows.length === 0) {
+      // Nothing was riding: no summary, and the autosave under this id goes too.
+      setNotice({ text: 'Nothing to save — you were not in view', tone: 'bad' });
+      queueSessionWrite(() => deleteSession(id))
+        .then(reloadSessions)
+        .catch(failed('remove the empty session'));
+      return;
+    }
     setSummary(record);
     queueSessionWrite(() => saveSession(record))
       .then(reloadSessions)
       .catch(failed('save the session'));
   };
+  const previousSession = useMemo(() => (summary ? findPreviousSession(sessions, summary) : null), [summary, sessions]);
+  const closeSummary = useCallback(() => setSummary(null), []);
   // Hand signs from the bike, setup only: open hands record a target, thumb up starts the ride (clocks reset).
   // During a ride the detector is not even run (gestureArmed), and nothing here acts either.
   const onHandCommand = (command: HandCommand) => {
@@ -719,17 +732,34 @@ export function App({ start = null }: { start?: StartChoice | null }) {
           ? 'ready'
           : 'none';
   const tuningPhase = vision?.tuning.phase ?? 'idle';
+  // The rider chose to go on with the empty-scene settings (already applied) instead of waiting to be tuned.
+  const [tuningSkipped, setTuningSkipped] = useState(false);
+  useEffect(() => {
+    if (backgroundPhase !== 'ready') setTuningSkipped(false);
+  }, [backgroundPhase]);
+  const hasBikeRuler = knownLengthM.bar !== null || knownLengthM.pads !== null || knownLengthM.wheel !== null || knownLengthM.gap !== null;
+  const guideMounted = tuningPhase === 'tuned' || (tuningPhase === 'idle' && backgroundPhase === 'ready') || tuningSkipped;
+  const guideLive = status === 'live' && vision !== null && backgroundPhase === 'ready' && barConfirmed;
+  const waitingSeconds = useSecondsWhile(guideLive && !guideMounted && tuningPhase === 'waiting-for-rider');
+  const markerSeen = vision?.marker.status === 'locked';
+  const markerSearchSeconds = useSecondsWhile(
+    guideLive && guideMounted && vision?.metersPerPixel === null && !calibrationSkipped && settings.calibration.useMarker && !markerSeen,
+  );
   const guideInput: GuideInput | null =
     status === 'live' && vision
       ? {
           background: backgroundPhase,
           barConfirmed,
-          mounted: tuningPhase === 'tuned' || (tuningPhase === 'idle' && backgroundPhase === 'ready'),
+          mounted: guideMounted,
           tuningProgress: tuningPhase === 'tuning' ? vision.tuning.progress : null,
           calibrated: vision.metersPerPixel !== null,
           calibrationSkipped,
           mmPerPixel: vision.metersPerPixel === null ? null : vision.metersPerPixel * 1000,
-          markerSeen: vision.marker.status === 'locked',
+          markerSeen,
+          useMarker: settings.calibration.useMarker,
+          hasBikeRuler,
+          waitingSeconds,
+          markerSearchSeconds,
           targetName: activeTarget?.name ?? null,
           recording: targetCountdown !== null || recordingNow,
           sessionRunning,
@@ -758,9 +788,13 @@ export function App({ start = null }: { start?: StartChoice | null }) {
     if (action === 'capture') startBackgroundCountdown();
     else if (action === 'confirm-bar') confirmBar();
     else if (action === 'skip-calibration') setCalibrationSkipped(true);
+    else if (action === 'skip-tuning') setTuningSkipped(true);
     else if (action === 'record') startTargetRecording();
     else if (action === 'start-session') startSession();
-    else if (action === 'retune') returnToAuto();
+    else if (action === 'retune') {
+      setTuningSkipped(false);
+      returnToAuto();
+    }
     else if (action === 'recalibrate') {
       setCalibrationSkipped(false);
       recalibrate();
@@ -858,6 +892,7 @@ export function App({ start = null }: { start?: StartChoice | null }) {
                 (activeTarget.detection ? detectionDiffers(activeTarget.detection, settings.segmentation) : false)
               }
               quiet={guide !== null || focus !== null}
+              riding={sessionRunning}
             />
           )}
           {!activeTarget && (
@@ -911,7 +946,9 @@ export function App({ start = null }: { start?: StartChoice | null }) {
               secondary={
                 shownGuide.step === 'bar' && barDraftV !== null && markerTopV !== null
                   ? { label: 'Back to the marker', onClick: () => setBarDraftV(null) }
-                  : null
+                  : shownGuide.secondary
+                    ? { label: shownGuide.secondary.label, onClick: () => onGuideAction(shownGuide.secondary!.action) }
+                    : null
               }
             />
           )}
@@ -1021,7 +1058,7 @@ export function App({ start = null }: { start?: StartChoice | null }) {
               onRestore={restore}
             />
         </Sheet>
-        {summary && <SessionSummary session={summary} onClose={() => setSummary(null)} />}
+        {summary && <SessionSummary session={summary} previous={previousSession} onClose={closeSummary} />}
         {historyOpen && !summary && (
           <SessionHistory
             sessions={sessions}

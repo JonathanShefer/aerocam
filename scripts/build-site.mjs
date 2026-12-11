@@ -30,7 +30,8 @@ for (const [from, to] of media) copyFileSync(join(intro, from), join(out, to));
 let html = readFileSync(join(intro, 'index.html'), 'utf8')
   .replaceAll('img/ref/tunnel.png', 'img/photo4.jpg')
   .replaceAll('img/ref/', 'img/')
-  .replaceAll('href="/?start=', 'href="app/?start=');
+  .replaceAll('href="/?start=', 'href="app/?start=')
+  .replaceAll('href="/marker-a4.html"', 'href="app/marker-a4.html"');
 html = html.replace(/<!-- AeroCam landing page[\s\S]*?-->/, '<!-- AeroCam landing page (public build, scripts/build-site.mjs). The app lives in app/. -->');
 const leftover = html.match(/img\/ref|tunnel\.png|clip2|tunnel-aero|studio\.png|closeup\.png|outside\.png/);
 if (leftover) throw new Error(`build-site: reference media still linked: ${leftover[0]}`);
