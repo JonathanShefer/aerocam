@@ -21,6 +21,16 @@ export interface PixelRect {
 /** Smaller than this (fraction of frame side) is treated as an accidental click. */
 export const MIN_ROI_SIDE = 0.03;
 
+/**
+ * Rider and bike never fit in less than this share of the frame. A smaller area to measure is treated
+ * as drawn by mistake: it is not saved, and one already saved is ignored (it made every ride read "paused").
+ */
+export const MIN_ROI_AREA = 0.15;
+
+export function roiBigEnough(roi: NormalizedRect): boolean {
+  return roi.width * roi.height >= MIN_ROI_AREA;
+}
+
 const clamp01 = (v: number) => Math.min(1, Math.max(0, v));
 
 export function fullFrame(width: number, height: number): PixelRect {

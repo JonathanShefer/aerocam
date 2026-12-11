@@ -1731,7 +1731,7 @@ input[type='range'] {
   --ease-drawer: cubic-bezier(0.32, 0.72, 0, 1);
   --glass: blur(32px) saturate(180%);
   --glass-edge: inset 0 1px 0 rgba(255, 255, 255, 0.09);
-  --dock-w: 228px;
+  --dock-w: 364px;
 }
 
 .app {
@@ -1840,7 +1840,7 @@ input[type='range'] {
 
 @media (min-width: 901px) {
   .app:has(.dock-stop) {
-    --dock-w: 316px;
+    --dock-w: 500px;
   }
 }
 
@@ -2657,6 +2657,7 @@ a,
 
 .legend-note {
   margin-left: auto;
+}
 
 /* Zone said in words as well as colour (glyph + word under Position %). */
 .hud-badge-word {
@@ -2699,7 +2700,9 @@ a,
 }
 
 .hud-top[data-riding] .hud-hold {
-  min-width: 0;
+  /* Never squeezed by a wider Position tile: the % sign stays inside its card. */
+  flex: 0 0 auto;
+  min-width: max-content;
 }
 
 .hud-top[data-riding] .hud-hold-value {
@@ -2733,13 +2736,267 @@ a,
   font-size: 18px;
 }
 
-.stage-area:has(.hud-top[data-riding]) .hud-strip {
-  height: 28px;
+/* Riding: the strip becomes the ride's timeline, a band along the bottom edge (TrainingPeaks Virtual).
+   It fills from the left for the first five minutes; the tick marks now; the ride clock is its only text. */
+.hud-strip[data-riding] {
+  left: 0;
+  right: 0;
+  bottom: 0;
+  height: 12px;
+  border-radius: 0;
+  overflow: visible;
+  background: rgba(42, 47, 61, 0.6);
 }
 
-.stage-area:has(.hud-top[data-riding]) .hud-strip-label {
-  font-size: 16px;
-  top: 3px;
+.hud-strip-now {
+  position: absolute;
+  bottom: 0;
+  width: 3px;
+  height: 22px;
+  margin-left: -1.5px;
+  border-radius: 2px;
+  background: var(--text);
+  box-shadow: 0 0 0 1px rgba(42, 47, 61, 0.7);
+}
+
+.hud-strip[data-riding] .hud-strip-label {
+  top: auto;
+  left: 16px;
+  bottom: 20px;
+  padding: 4px 12px;
+  border-radius: 10px;
+  font-family: var(--font-display);
+  font-size: 20px;
+  font-weight: 600;
+  font-variant-numeric: tabular-nums;
+  color: var(--text);
+  background: var(--overlay);
+  -webkit-backdrop-filter: var(--blur);
+  backdrop-filter: var(--blur);
+}
+
+/* Deviation bar under Position % (TrainerRoad's target bar): the limits are bands, not digits.
+   The live marker takes the zone colour; the white dot is the ride average. */
+.hud-dev {
+  position: relative;
+  height: 8px;
+  margin: 8px 0 4px;
+  min-width: 160px;
+}
+
+.hud-dev-band {
+  position: absolute;
+  top: 0;
+  bottom: 0;
+  opacity: 0.45;
+}
+
+.hud-dev-green {
+  background: var(--zone-green);
+  border-radius: 4px 0 0 4px;
+}
+
+.hud-dev-yellow {
+  background: var(--zone-yellow);
+}
+
+.hud-dev-red {
+  background: var(--zone-red);
+  border-radius: 0 4px 4px 0;
+}
+
+.hud-dev-zero {
+  position: absolute;
+  top: -4px;
+  bottom: -4px;
+  width: 2px;
+  margin-left: -1px;
+  background: rgba(255, 255, 255, 0.7);
+}
+
+.hud-dev-avg {
+  position: absolute;
+  top: 50%;
+  width: 8px;
+  height: 8px;
+  margin: -4px 0 0 -4px;
+  border-radius: 50%;
+  background: var(--text);
+  box-shadow: 0 0 0 2px rgba(42, 47, 61, 0.8);
+}
+
+.hud-dev-live {
+  position: absolute;
+  top: -6px;
+  bottom: -6px;
+  width: 6px;
+  margin-left: -3px;
+  border-radius: 3px;
+  background: var(--muted);
+  box-shadow: 0 0 0 2px rgba(42, 47, 61, 0.9);
+  transition: left 0.4s var(--ease-out);
+}
+
+.hud-dev.zone-green .hud-dev-live {
+  background: var(--good-ink);
+}
+
+.hud-dev.zone-yellow .hud-dev-live {
+  background: var(--warn-ink);
+}
+
+.hud-dev.zone-red .hud-dev-live {
+  background: var(--bad-ink);
+}
+
+.hud-top[data-riding] .hud-dev {
+  height: 14px;
+  margin: 14px 0 6px;
+}
+
+.hud-top[data-riding] .hud-dev-band {
+  border-radius: 0;
+}
+
+.hud-top[data-riding] .hud-dev-green {
+  border-radius: 7px 0 0 7px;
+}
+
+.hud-top[data-riding] .hud-dev-red {
+  border-radius: 0 7px 7px 0;
+}
+
+.hud-top[data-riding] .hud-dev-live {
+  top: -9px;
+  bottom: -9px;
+  width: 10px;
+  margin-left: -5px;
+  border-radius: 5px;
+}
+
+.hud-top[data-riding] .hud-dev-avg {
+  width: 12px;
+  height: 12px;
+  margin: -6px 0 0 -6px;
+}
+
+/* Riding: the time split is a thick bar under In position (Zwift's dynamic zone bar).
+   The number above it stays white: only Position % carries the zone colour. */
+.hud-top[data-riding] .hud-hold-split {
+  height: 14px;
+  border-radius: 7px;
+  margin-top: 10px;
+}
+
+.hud-top[data-riding] .hud-hold-value {
+  color: var(--text);
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .hud-dev-live {
+    transition: none;
+  }
+}
+
+@media (prefers-reduced-transparency: reduce) {
+  .hud-strip[data-riding] .hud-strip-label {
+    -webkit-backdrop-filter: none;
+    backdrop-filter: none;
+    background: var(--panel-strong);
+  }
+}
+
+/* Riding: the dock carries Stop and the minimal-view switch, so the HUD leaves it more room. */
+.hud-top[data-riding] {
+  right: calc(12px + var(--dock-w));
+}
+
+/* Minimal view (key H): one tile, only as wide as Position % and its bar. */
+.hud-top[data-minimal] .hud-bar {
+  flex: 0 1 auto;
+}
+
+/* Demo rider: its pose buttons move below the riding HUD. */
+.stage-area:has(.hud-top[data-riding]) .demo-controls {
+  top: auto;
+  bottom: 64px;
+  transform: none;
+}
+
+/* Guide card: what a fallback costs, under its button. */
+.coach-cost {
+  margin: 10px 0 0;
+  font-size: 18px;
+  line-height: 1.35;
+  color: var(--muted);
+}
+
+/* Session summary: one headline with its reference points, then a few figures by importance. */
+.summary-hero {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: 4px 16px;
+}
+
+.summary-hero .stat-label {
+  flex-basis: 100%;
+}
+
+.summary-hero-value {
+  font-family: var(--font-display);
+  font-size: clamp(56px, 8vw, 88px);
+  font-weight: 700;
+  line-height: 1;
+  letter-spacing: -0.02em;
+  font-variant-numeric: tabular-nums;
+}
+
+/* Time in position is green or yellow time: not "on target", so it is not painted green. */
+.summary-hero .time-use-pct {
+  color: var(--text-2);
+}
+
+.summary-ref {
+  font-size: 18px;
+  color: var(--text-2);
+  font-variant-numeric: tabular-nums;
+}
+
+.summary-chip {
+  padding: 3px 12px;
+  border: 1px solid var(--accent);
+  border-radius: 999px;
+  font-size: 15px;
+  font-weight: 600;
+  color: var(--accent-ink);
+}
+
+.summary-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(150px, 1fr));
+  gap: 10px;
+  margin: 0;
+}
+
+.summary-fig {
+  padding: 12px 14px;
+  border-radius: 12px;
+  background: var(--btn);
+  border: 1px solid var(--hair);
+}
+
+.summary-fig dt {
+  font-size: 14px;
+  color: var(--muted);
+}
+
+.summary-fig dd {
+  margin: 4px 0 0;
+  font-family: var(--font-display);
+  font-size: 28px;
+  font-weight: 600;
+  font-variant-numeric: tabular-nums;
 }
 
 .stage-area:has(.hud-top[data-riding]) .hud-cue {

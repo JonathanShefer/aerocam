@@ -35,3 +35,15 @@ describe('roi', () => {
     expect(pointerToVideoUV(200, 100, box, true)).toEqual({ u: 0.75, v: 0.25 });
   });
 });
+
+import { roiBigEnough, MIN_ROI_AREA } from '../src/vision/roi';
+describe('roiBigEnough', () => {
+  it('refuses an area too small to hold rider and bike', () => {
+    // The box found in the user's settings on 2026-12-11: 25 % × 18 % of the frame.
+    expect(roiBigEnough({ x: 0.36, y: 0.815, width: 0.249, height: 0.185 })).toBe(false);
+  });
+  it('keeps a box around rider and bike', () => {
+    expect(roiBigEnough({ x: 0.25, y: 0.05, width: 0.5, height: 0.9 })).toBe(true);
+    expect(MIN_ROI_AREA).toBeGreaterThan(0.05);
+  });
+});

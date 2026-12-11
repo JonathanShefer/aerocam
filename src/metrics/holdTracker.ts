@@ -28,6 +28,9 @@ export interface HoldSummary {
   inPositionShare: number;
   currentGreenStreakMs: number;
   bestGreenStreakMs: number;
+  /** Time in position (green or yellow) without red, now and best; same gap rules as the green streak. */
+  currentInPositionRunMs: number;
+  bestInPositionRunMs: number;
   /** How long the position has been out of green right now (0 while green or paused). */
   outOfGreenMs: number;
   paused: boolean;
@@ -46,6 +49,8 @@ export class HoldTracker {
   private kindMs: Record<PositionKind, number> = { aero: 0, basebar: 0, climb: 0 };
   private streakMs = 0;
   private bestStreakMs = 0;
+  private runMs = 0;
+  private bestRunMs = 0;
   private outMs = 0;
   /** How long the rider has been out of frame (no zone, no position, no break). */
   private gapMs = 0;
@@ -61,6 +66,8 @@ export class HoldTracker {
     this.kindMs = { aero: 0, basebar: 0, climb: 0 };
     this.streakMs = 0;
     this.bestStreakMs = 0;
+    this.runMs = 0;
+    this.bestRunMs = 0;
     this.outMs = 0;
     this.gapMs = 0;
     this.paused = true;
@@ -84,6 +91,11 @@ export class HoldTracker {
     if (zone !== null && dt > 0) {
       this.zoneMs[zone] += dt;
       if (kind === 'aero' || kind === null) this.cellMs[zone] += dt;
+      if (zone === 'red') this.runMs = 0;
+      else {
+        this.runMs += dt;
+        this.bestRunMs = Math.max(this.bestRunMs, this.runMs);
+      }
       if (zone === 'green') {
         this.streakMs += dt;
         this.bestStreakMs = Math.max(this.bestStreakMs, this.streakMs);
@@ -98,7 +110,10 @@ export class HoldTracker {
     // A streak is time held in the tuck: a break or another position ends it, and so does a pause
     // longer than a mask dropout.
     this.gapMs = zone === null && kind === null && !onBreak ? this.gapMs + dt : 0;
-    if (onBreak || (kind !== null && kind !== 'aero') || this.gapMs > STREAK_GAP_MS) this.streakMs = 0;
+    if (onBreak || (kind !== null && kind !== 'aero') || this.gapMs > STREAK_GAP_MS) {
+      this.streakMs = 0;
+      this.runMs = 0;
+    }
     this.advanceStrip(t);
   }
 
@@ -114,6 +129,8 @@ export class HoldTracker {
       inPositionShare: activeMs > 0 ? (green + yellow) / activeMs : 0,
       currentGreenStreakMs: this.streakMs,
       bestGreenStreakMs: this.bestStreakMs,
+      currentInPositionRunMs: this.runMs,
+      bestInPositionRunMs: this.bestRunMs,
       outOfGreenMs: this.outMs,
       paused: this.paused,
       kindMs: { ...this.kindMs },

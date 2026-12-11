@@ -12,7 +12,8 @@
     "test:watch": "vitest",
     "typecheck": "tsc --noEmit",
     "build:demo": "tsc --noEmit && VITE_DEMO=1 vite build --base=./ --outDir dist-demo && node scripts/embed-models.mjs",
-    "build:site": "node scripts/build-site.mjs"
+    "build:site": "node scripts/build-site.mjs",
+    "mini": "sh tools/mini/build.sh && open \"tools/mini/AeroCam Mini.app\""
   },
   "dependencies": {
     "@fontsource-variable/dm-sans": "^5.3.0",

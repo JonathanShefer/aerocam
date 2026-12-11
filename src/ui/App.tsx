@@ -7,7 +7,7 @@ import { markerPrintPage } from '../calibration/markerPrint';
 import { depthFactor, REFERENCE_HELP, REFERENCE_LABELS, wheelDiameterMm, type Reference, type ReferenceKind } from '../calibration/combine';
 import { TARGET_RECORD_MS, type RecordedTarget } from '../metrics/targetRecorder';
 import { TrainingController } from '../metrics/training';
-import { SessionRecorder, STOP_TRIM_S, type SessionRecord } from '../metrics/session';
+import { analyzeSession, SessionRecorder, STOP_TRIM_S, type SessionRecord } from '../metrics/session';
 import { deleteSession, downloadFile, listSessions, saveSession } from '../storage/sessions';
 import { buildBackup, MAX_BACKUP_BYTES, parseBackup, restoreBackup } from '../storage/backup';
 import { ensurePersistentStorage, type PersistState } from '../storage/persist';
@@ -41,6 +41,9 @@ import { GESTURE_HOLD_MS, type HandCommand } from '../vision/handGestures';
 import { doneBeep, gestureBeep, goBeep, retryBeep, savedBeep, tickBeep } from './sounds';
 import { handsFreeOutcome, HANDS_FREE_RETRY_TEXT, targetLockReason } from './targetGuards';
 import { VisionPipeline } from '../vision/pipeline';
+import { widgetView } from './widgetView';
+import { roiBigEnough } from '../vision/roi';
+import { useWidgetRelay } from './useWidgetRelay';
 
 /** Hosted demo build: start with the demo rider when no camera was chosen. */
 const DEMO_BUILD = import.meta.env.VITE_DEMO === '1';
@@ -141,6 +144,8 @@ export function App({ start = null }: { start?: StartChoice | null }) {
   const [sessionRunning, setSessionRunning] = useState(false);
   const sessionRunningRef = useRef(false);
   sessionRunningRef.current = sessionRunning;
+  // Riding, minimal view (key H, like Rouvy's Hide interface): only the fill, Position % and the cue.
+  const [minimalHud, setMinimalHud] = useState(false);
   const [sessions, setSessions] = useState<SessionRecord[]>([]);
   const [summary, setSummary] = useState<SessionRecord | null>(null);
   const [historyOpen, setHistoryOpen] = useState(false);
@@ -582,6 +587,7 @@ export function App({ start = null }: { start?: StartChoice | null }) {
       else if (key === 'b' && !sessionRunningRef.current) startBackgroundCountdown();
       else if (key === 'r') setRoiEditing((on) => !on);
       else if (key === 'v') updateSettings({ maskView: nextMaskView(s.maskView) });
+      else if (key === 'h') setMinimalHud((on) => !on);
       else if (key === 't' && !sessionRunningRef.current) startTargetRecording();
       // P, or PageDown from a presentation clicker held on the bars.
       else if (key === 'p' || e.key === 'PageDown') training.setBreak(!training.isOnBreak);
@@ -599,6 +605,21 @@ export function App({ start = null }: { start?: StartChoice | null }) {
 
   const vision = status === 'live' ? (stats?.vision ?? null) : null;
   const trainingReading = vision?.training ?? null;
+  // Floating widget: the ride numbers in a small always-on-top window while another app is in front.
+  const miniView = widgetView(sessionRunning, trainingReading?.hold ?? null, trainingReading?.zone ?? null);
+  // The same numbers for the native Mac mini window, which stays on top of full-screen apps.
+  useWidgetRelay(miniView, {
+    target: activeTarget?.name ?? null,
+    zone: trainingReading?.zone ?? null,
+    delta: trainingReading?.delta ?? null,
+    wholeDelta: trainingReading?.wholeDelta ?? null,
+    kind: trainingReading?.kind ?? null,
+    onBreak: trainingReading?.onBreak ?? null,
+    recording: trainingReading?.recorder ?? null,
+    camera: vision ? [vision.processingWidth, vision.processingHeight] : null,
+    targetCamera: activeTarget ? [activeTarget.cameraWidth, activeTarget.cameraHeight] : null,
+    scale: vision?.metersPerPixel ?? null,
+  });
   // Cues only while a session runs: never while setting up or recording targets.
   useCues(
     sessionRunning && trainingReading && trainingReading.zone !== null ? trainingReading.hold.outOfGreenMs : null,
@@ -656,6 +677,17 @@ export function App({ start = null }: { start?: StartChoice | null }) {
       .catch(failed('save the session'));
   };
   const previousSession = useMemo(() => (summary ? findPreviousSession(sessions, summary) : null), [summary, sessions]);
+  // The summary's reference point: the best In position share of every other ride.
+  const bestInPosition = useMemo(() => {
+    if (!summary) return null;
+    let best: number | null = null;
+    for (const s of sessions) {
+      if (s.id === summary.id) continue;
+      const a = analyzeSession(s.rows);
+      if (a.activeS > 0 && (best === null || a.inPosition > best)) best = a.inPosition;
+    }
+    return best;
+  }, [summary, sessions]);
   const closeSummary = useCallback(() => setSummary(null), []);
   // Hand signs from the bike, setup only: open hands record a target, thumb up starts the ride (clocks reset).
   // During a ride the detector is not even run (gestureArmed), and nothing here acts either.
@@ -848,7 +880,8 @@ export function App({ start = null }: { start?: StartChoice | null }) {
               maskView={settings.maskView}
               roiEditing={roiEditing}
               onRoiDrawn={(roi) => {
-                updateSettings({ roi });
+                if (roiBigEnough(roi)) updateSettings({ roi });
+                else setNotice({ text: 'That area is too small for you and the bike, so it was not used. Draw a box around both.', tone: 'bad' });
                 setRoiEditing(false);
               }}
               onStats={setStats}
@@ -893,6 +926,9 @@ export function App({ start = null }: { start?: StartChoice | null }) {
               }
               quiet={guide !== null || focus !== null}
               riding={sessionRunning}
+              limits={{ yellowAbove: settings.training.yellowAbovePct / 100, redAbove: settings.training.redAbovePct / 100 }}
+              elapsedS={sessionRunning ? recorder.elapsedS(performance.now()) : 0}
+              minimal={minimalHud}
             />
           )}
           {!activeTarget && (
@@ -908,6 +944,28 @@ export function App({ start = null }: { start?: StartChoice | null }) {
                 <span>Stop</span>
               </button>
             )}
+            {sessionRunning && (
+              <button
+                className={`dock-btn${minimalHud ? ' on' : ''}`}
+                aria-pressed={minimalHud}
+                onClick={() => setMinimalHud((on) => !on)}
+                title="Minimal view: only the fill, Position % and the cue (H)"
+              >
+                <Icon name="layers" size={18} />
+                <span className="visually-hidden">Minimal view</span>
+              </button>
+            )}
+            <button
+              className="dock-btn"
+              onClick={() => {
+                // Opens the AeroCam Mini Mac app (tools/mini), which stays on top of full-screen apps.
+                window.location.href = 'aerocam-mini://open';
+              }}
+              title="Mini window: your numbers in a small Mac window that stays on top of full-screen Netflix, YouTube and Rouvy"
+            >
+              <Icon name="popout" size={18} />
+              <span>Mini window</span>
+            </button>
             <button
               className={`dock-btn${sheet === 'positions' ? ' on' : ''}`}
               aria-pressed={sheet === 'positions'}
@@ -1058,7 +1116,7 @@ export function App({ start = null }: { start?: StartChoice | null }) {
               onRestore={restore}
             />
         </Sheet>
-        {summary && <SessionSummary session={summary} previous={previousSession} onClose={closeSummary} />}
+        {summary && <SessionSummary session={summary} previous={previousSession} best={bestInPosition} onClose={closeSummary} />}
         {historyOpen && !summary && (
           <SessionHistory
             sessions={sessions}

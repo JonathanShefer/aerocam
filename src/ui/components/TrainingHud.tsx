@@ -1,11 +1,12 @@
-import { useEffect, useRef } from 'react';
+import { useEffect, useRef, useState, type ReactNode } from 'react';
 import { formatDuration, STRIP_MS, STRIP_STEP_MS, type HoldSummary, type StripCell } from '../../metrics/holdTracker';
 import type { TrainingReading } from '../../metrics/training';
 import { KIND_LABELS } from '../../metrics/positionKind';
 import { coachCue, cueText, type CueKind } from '../../metrics/coachCue';
 import { Icon, type IconName } from './Icon';
 import { CELL_CSS, ZONE_CSS } from '../zoneColor';
-import { BREAK_SUB_TEXT, NEW_BEST_TEXT, ridingShapeStat, zoneBadge } from '../hudRiding';
+import { BREAK_SUB_TEXT, deviationLayout, NEW_BEST_TEXT, RideAverage, ridingShapeStat, stripFill, zoneBadge } from '../hudRiding';
+import type { ZoneThresholds } from '../../metrics/zones';
 
 interface Props {
   reading: TrainingReading;
@@ -21,6 +22,12 @@ interface Props {
   quiet?: boolean;
   /** A session is running: only position, in position and the cue, large and readable from the saddle. */
   riding?: boolean;
+  /** Zone limits, drawn as the bands of the deviation bar (never printed as digits). */
+  limits: ZoneThresholds;
+  /** Seconds since the ride started: the strip's only text while riding. */
+  elapsedS?: number;
+  /** Riding, minimal view (key H): only the fill, Position % and the cue. */
+  minimal?: boolean;
 }
 
 const PAUSED_CSS = 'rgba(148, 163, 184, 0.35)';
@@ -57,7 +64,19 @@ function sideways(px: number | null, mpp: number | null): string {
  * Over the video while a target is active: how far you are from your most compact position,
  * and in which direction. Five-minute zone strip at the bottom.
  */
-export function TrainingHud({ reading, strip, targetName, metersPerPixel: barsScale, depth, detectionChanged, quiet = false, riding = false }: Props) {
+export function TrainingHud({
+  reading,
+  strip,
+  targetName,
+  metersPerPixel: barsScale,
+  depth,
+  detectionChanged,
+  quiet = false,
+  riding = false,
+  limits,
+  elapsedS = 0,
+  minimal = false,
+}: Props) {
   const { delta, zone, hold, shape } = reading;
   // Head, shoulders and elbows sit behind the bars: farther away, so each pixel there is longer.
   const metersPerPixel = barsScale === null ? null : barsScale * depth;
@@ -70,11 +89,21 @@ export function TrainingHud({ reading, strip, targetName, metersPerPixel: barsSc
   const cue = live && zone !== 'green' && reading.kind !== 'basebar' ? coachCue(shape, metersPerPixel) : null;
 
   const badge = zoneBadge(live ? zone : null);
-  const only = riding ? ridingShapeStat(cue?.kind ?? null) : null;
+  const bare = riding && minimal;
+  // Riding: one direction stat, the one the cue is about; none in the minimal view.
+  const only = riding && !bare ? ridingShapeStat(cue?.kind ?? null) : null;
+
+  // Ride average for the white dot: starts again with each ride, counts only judged aero time.
+  const [average] = useState(() => new RideAverage());
+  useEffect(() => {
+    if (riding) average.reset();
+  }, [riding, average]);
+  if (riding && live && reading.kind === 'aero') average.add(delta?.delta ?? null);
+  const bar = deviationLayout(measured ? (delta?.delta ?? null) : null, riding ? average.value : null, limits);
 
   return (
     <>
-      <div className="hud-top" data-riding={riding || undefined}>
+      <div className="hud-top" data-riding={riding || undefined} data-minimal={bare || undefined}>
         <div className="hud-bar">
           <HudStat
             label={`Position vs ${targetName}${reading.basis === 'upper' ? ' · upper body' : ''}`}
@@ -82,7 +111,9 @@ export function TrainingHud({ reading, strip, targetName, metersPerPixel: barsSc
             className={zoneClass}
             big
             badge={badge}
-          />
+          >
+            <DeviationBar layout={bar} zoneClass={zoneClass} />
+          </HudStat>
           {!riding && (
             <>
               <HudStat
@@ -123,7 +154,7 @@ export function TrainingHud({ reading, strip, targetName, metersPerPixel: barsSc
             </>
           )}
         </div>
-        <InPosition hold={hold} kind={reading.kind} perfect={zone === 'green'} riding={riding} />
+        {!bare && <InPosition hold={hold} kind={reading.kind} perfect={zone === 'green'} riding={riding} />}
       </div>
       {!quiet && (
         <>
@@ -153,7 +184,7 @@ export function TrainingHud({ reading, strip, targetName, metersPerPixel: barsSc
           ) : (
             !measured && <div className="hud-paused">Paused — get back on the bike in view</div>
           )}
-          {delta?.basis === 'px' ? (
+          {bare ? null : delta?.basis === 'px' ? (
             <div className="hud-note">Comparing pixels (not calibrated) — keep the camera exactly where it was</div>
           ) : (
             detectionChanged && (
@@ -164,7 +195,7 @@ export function TrainingHud({ reading, strip, targetName, metersPerPixel: barsSc
           )}
         </>
       )}
-      <ZoneStrip strip={strip} />
+      {!bare && <ZoneStrip strip={strip} riding={riding} elapsedS={elapsedS} />}
     </>
   );
 }
@@ -222,9 +253,10 @@ interface StatProps {
   title?: string;
   big?: boolean;
   badge?: { glyph: string; word: string } | null;
+  children?: ReactNode;
 }
 
-function HudStat({ label, value, unit, className, title, big, badge }: StatProps) {
+function HudStat({ label, value, unit, className, title, big, badge, children }: StatProps) {
   return (
     <div className={`hud-stat ${className ?? ''}${big ? ' hud-big' : ''}`} title={title}>
       <span className="hud-label">{label}</span>
@@ -237,12 +269,13 @@ function HudStat({ label, value, unit, className, title, big, badge }: StatProps
           <span aria-hidden>{badge.glyph}</span> {badge.word}
         </span>
       )}
+      {children}
     </div>
   );
 }
 
 /** Scrolling strip of the last 5 minutes, one cell per second, colored by zone. */
-function ZoneStrip({ strip }: { strip: readonly StripCell[] }) {
+function ZoneStrip({ strip, riding, elapsedS }: { strip: readonly StripCell[]; riding: boolean; elapsedS: number }) {
   const ref = useRef<HTMLCanvasElement>(null);
   useEffect(() => {
     const canvas = ref.current;
@@ -257,17 +290,43 @@ function ZoneStrip({ strip }: { strip: readonly StripCell[] }) {
     }
     ctx.clearRect(0, 0, w, h);
     const cw = w / cells;
-    // Newest on the right; older cells scroll left.
-    const offset = cells - strip.length;
+    // Newest on the right; older cells scroll left. While riding the first five minutes fill
+    // from the left, so the strip reads as the ride so far.
+    const offset = riding ? 0 : cells - strip.length;
     strip.forEach((cell, i) => {
       ctx.fillStyle = cell ? CELL_CSS[cell] : PAUSED_CSS;
       ctx.fillRect(Math.floor((offset + i) * cw), 0, Math.ceil(cw), h);
     });
-  }, [strip]);
+  }, [strip, riding]);
   return (
-    <div className="hud-strip">
+    <div className="hud-strip" data-riding={riding || undefined}>
       <canvas ref={ref} aria-label="Zone over the last 5 minutes" />
-      <span className="hud-strip-label">5 min</span>
+      {riding ? (
+        <>
+          <span className="hud-strip-now" style={{ left: `${stripFill(strip.length, STRIP_MS / STRIP_STEP_MS) * 100}%` }} aria-hidden />
+          <span className="hud-strip-label">{formatDuration(elapsedS * 1000)}</span>
+        </>
+      ) : (
+        <span className="hud-strip-label">5 min</span>
+      )}
+    </div>
+  );
+}
+
+/**
+ * Which way and how far (TrainerRoad's target bar): green band up to the yellow limit, yellow up to
+ * the red limit, then red. The live marker is the smoothed value; the white dot is the ride average.
+ */
+function DeviationBar({ layout, zoneClass }: { layout: ReturnType<typeof deviationLayout>; zoneClass: string }) {
+  const at = (x: number) => `${x * 100}%`;
+  return (
+    <div className={`hud-dev ${zoneClass}`} aria-hidden>
+      <span className="hud-dev-band hud-dev-green" style={{ left: 0, width: at(layout.yellowAt) }} />
+      <span className="hud-dev-band hud-dev-yellow" style={{ left: at(layout.yellowAt), width: at(layout.redAt - layout.yellowAt) }} />
+      <span className="hud-dev-band hud-dev-red" style={{ left: at(layout.redAt), right: 0 }} />
+      <span className="hud-dev-zero" style={{ left: at(layout.zero) }} />
+      {layout.average !== null && <span className="hud-dev-avg" style={{ left: at(layout.average) }} />}
+      {layout.live !== null && <span className="hud-dev-live" style={{ left: at(layout.live) }} />}
     </div>
   );
 }

@@ -164,21 +164,32 @@ function TimeUseView({ session }: { session: SessionRecord }) {
 export const SessionSummary = memo(function SessionSummary({
   session,
   previous,
+  best = null,
   onClose,
 }: {
   session: SessionRecord;
   previous: SessionRecord | null;
+  /** Highest In position share of the other sessions, or null when there are none. */
+  best?: number | null;
   onClose: () => void;
 }) {
   const a = useMemo(() => analyzeSession(session.rows), [session]);
+  const previousA = useMemo(() => (previous ? analyzeSession(previous.rows) : null), [previous]);
+  // Intervals.icu: a few headline figures by importance; a figure with no data is left out.
+  const figures: [string, string, string?][] = [
+    ['Perfect aero', a.kindS.aero ? pct(a.perfectAero) : '', 'Share of your time on the extensions that was green'],
+    ['Time in aero', a.kindS.aero ? formatDuration(a.kindS.aero * 1000) : ''],
+    ['Longest green streak', a.activeS ? formatDuration(a.longestGreenS * 1000) : ''],
+    ['First slip after', a.activeS ? (a.firstSlipS === null ? 'never' : formatDuration(a.firstSlipS * 1000)) : ''],
+    ['Fatigue drift', a.driftPer10Min === null ? '' : `${signedPct(a.driftPer10Min)} / 10 min`],
+  ];
+  const headline = figures.filter((f) => f[1] !== '');
   const verdict = useMemo(() => sessionVerdict(session, previous), [session, previous]);
   const name = `aerocam-${new Date(session.startedAt).toISOString().slice(0, 16).replace(':', '')}`;
   const stats: [string, string, string?][] = [
     ['Green / yellow / red', `${pct(a.green)} / ${pct(a.yellow)} / ${pct(a.red)}`],
     ['Breaks (not counted)', a.breaks === 0 ? 'none' : `${a.breaks} · ${formatDuration(a.breakS * 1000)}`],
     ['Score', a.score === null ? '–' : `${a.score}/100`, 'Green seconds count in full, yellow seconds count half, red nothing.'],
-    ['Longest green streak', formatDuration(a.longestGreenS * 1000)],
-    ['First slip after', a.firstSlipS === null ? 'never' : formatDuration(a.firstSlipS * 1000)],
     ['Back to green in', a.meanRecoveryS === null ? '–' : `${a.meanRecoveryS.toFixed(0)} s on average`],
     ['Mean vs target', signedPct(a.meanDelta)],
     ['Fatigue drift', a.driftPer10Min === null ? 'needs 5 min' : `${signedPct(a.driftPer10Min)} per 10 min`],
@@ -198,20 +209,28 @@ export const SessionSummary = memo(function SessionSummary({
           </button>
         </header>
         {verdict && <p className="session-verdict">{verdict}</p>}
-        <div className="time-use-head">
-          <div>
-            <span className="stat-label">In position</span>
-            <span className="time-use-big">
-              {pct(a.inPosition)} <span className="time-use-pct">{formatDuration(a.inPosition * a.activeS * 1000)}</span>
+        <div className="summary-hero">
+          <span className="stat-label">In position</span>
+          <span className="summary-hero-value">
+            {pct(a.inPosition)} <span className="time-use-pct">{formatDuration(a.inPosition * a.activeS * 1000)}</span>
+          </span>
+          {(best !== null || previousA) && (
+            <span className="summary-ref">
+              {best !== null && <>Best {pct(best)}</>}
+              {best !== null && previousA && ' · '}
+              {previousA && <>Last {pct(previousA.inPosition)}</>}
             </span>
-          </div>
-          <div>
-            <span className="stat-label" title="Share of your time on the extensions that was green">
-              Perfect aero
-            </span>
-            <span className="time-use-big">{a.kindS.aero ? pct(a.perfectAero) : '–'}</span>
-          </div>
+          )}
+          {best !== null && a.activeS > 0 && a.inPosition > best && <span className="summary-chip">Best ride yet</span>}
         </div>
+        <dl className="summary-grid">
+          {headline.map(([k, v, hint]) => (
+            <div key={k} className="summary-fig" title={hint}>
+              <dt>{k}</dt>
+              <dd>{v}</dd>
+            </div>
+          ))}
+        </dl>
         <p className="hint">
           Target: {session.targetName ?? 'none'} · in position = green or yellow, not red
         </p>

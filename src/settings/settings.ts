@@ -1,5 +1,5 @@
 import type { CardCenter } from '../ui/cardPlacement';
-import type { NormalizedRect } from '../vision/roi';
+import { roiBigEnough, type NormalizedRect } from '../vision/roi';
 
 /**
  * All user-tunable settings live in this one object. Defaults here; saved in localStorage.
@@ -355,7 +355,8 @@ function parseRoi(value: unknown): NormalizedRect | null {
   if (![x, y, width, height].every(inUnit) || width <= 0 || height <= 0 || x + width > 1.0001 || y + height > 1.0001) {
     return null;
   }
-  return { x, y, width, height };
+  const roi = { x, y, width, height };
+  return roiBigEnough(roi) ? roi : null;
 }
 
 function parseSegmentation(value: unknown): SegmentationSettings {

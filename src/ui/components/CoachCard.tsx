@@ -14,6 +14,12 @@ const ACTION_LABELS: Record<GuideAction, string> = {
   recalibrate: 'Calibrate again',
 };
 
+/** What a fallback costs, said under the buttons (Rouvy names a limited mode's cost up front). */
+const ACTION_COST: Partial<Record<GuideAction, string>> = {
+  'skip-calibration': 'Percent vs target stays valid; cm and m² are hidden.',
+  'skip-tuning': 'Detection keeps its current settings; the outline may be rougher.',
+};
+
 /** Keyboard key shown on the button, where one exists. */
 const ACTION_KEYS: Partial<Record<GuideAction, string>> = { capture: 'B', record: 'T' };
 
@@ -44,6 +50,7 @@ const sizeOf = (el: Element): Size => ({ width: el.getBoundingClientRect().width
  */
 export function CoachCard({ view, closing, onAction, secondary, onBack, onNext, position, onMove }: Props) {
   const cardRef = useRef<HTMLElement>(null);
+  const cost = (view.action && ACTION_COST[view.action]) ?? (view.secondary && ACTION_COST[view.secondary.action]) ?? null;
   const drag = useRef<{ grabX: number; grabY: number; center: CardCenter | null } | null>(null);
 
   const place = (center: CardCenter | null) => {
@@ -161,6 +168,7 @@ export function CoachCard({ view, closing, onAction, secondary, onBack, onNext, 
           )}
         </div>
       )}
+      {cost && <p className="coach-cost">{cost}</p>}
     </section>
   );
 }

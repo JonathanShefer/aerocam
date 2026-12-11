@@ -486,7 +486,7 @@ export function SettingsDrawer(props: Props) {
         <p className="keys">
           <kbd>F</kbd> full screen <kbd>G</kbd> guides <kbd>M</kbd> mirror <kbd>B</kbd> background <kbd>R</kbd> area{' '}
           <kbd>V</kbd> mask view <kbd>T</kbd> record target <kbd>P</kbd> break (or a clicker&apos;s next){' '}
-          <kbd>Esc</kbd> close
+          <kbd>H</kbd> minimal view while riding <kbd>Esc</kbd> close
         </p>
       </Section>
       <Section title="Your data">
