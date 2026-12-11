@@ -75,7 +75,8 @@ describe('analyzeSession', () => {
     expect(a.green).toBeCloseTo(105 / 120, 10);
     expect(a.longestGreenS).toBe(60);
     expect(a.firstSlipS).toBe(60);
-    expect(a.meanRecoveryS).toBeCloseTo((10 + 5) / 2, 10);
+    // The red slip ran into a 20 s pause: no recovery measured for it.
+    expect(a.meanRecoveryS).toBeCloseTo(10, 10);
     expect(a.score).toBe(Math.round((100 * (105 + 5)) / 120));
     expect(a.inPosition).toBeCloseTo(115 / 120, 10);
     expect([a.breaks, a.breakS]).toEqual([0, 0]);
@@ -168,10 +169,11 @@ describe('trimToRiding', () => {
   it('cuts the thumb-up start and getting off, and renumbers from 0', () => {
     const r = rows(['red', 0.5, 2], ['green', 0, 30], [null, 0, 2], ['green', 0, 5], ['red', 0.3, 3], [null, 0, 4]);
     const out = trimToRiding(r, 46);
-    expect(out.durationS).toBe(37);
-    expect(out.rows).toHaveLength(37);
+    // Red at the end is still the rider on the bike; only the 4 s with nobody there go.
+    expect(out.durationS).toBe(40);
+    expect(out.rows).toHaveLength(40);
     expect(out.rows[0]).toMatchObject({ t: 0, zone: 'green' });
-    expect(out.rows.at(-1)).toMatchObject({ t: 36, zone: 'green' });
+    expect(out.rows.at(-1)).toMatchObject({ t: 39, zone: 'red' });
     // The short pause in the middle stays.
     expect(out.rows.filter((x) => x.zone === null)).toHaveLength(2);
   });
@@ -185,5 +187,43 @@ describe('trimToRiding', () => {
 
   it('a session with no riding at all keeps nothing', () => {
     expect(trimToRiding(rows(['red', 0.5, 5]), 5)).toEqual({ rows: [], durationS: 0 });
+  });
+
+  it('keeps a tired red finish: red aero is riding, only the seconds with nobody there are cut', () => {
+    const r = rows(['green', 0, 30], ['red', 0.3, 10], [null, 0, 5]);
+    const out = trimToRiding(r, 45);
+    expect(out.durationS).toBe(40);
+    expect(out.rows.filter((x) => x.zone === 'red')).toHaveLength(10);
+  });
+
+  it('climbing at the end is riding too', () => {
+    const r = rows(['green', 0, 20], [null, 0, 8], [null, 0, 3]);
+    r.slice(20, 28).forEach((row) => (row.kind = 'climb'));
+    expect(trimToRiding(r, 31).durationS).toBe(28);
+  });
+});
+
+describe('green streaks end on breaks, other positions and long pauses', () => {
+  it('a break between two green runs splits the streak', () => {
+    const r = rows(['green', 0, 20], [null, 0, 10], ['green', 0, 20]);
+    r.slice(20, 30).forEach((row) => (row.onBreak = true));
+    expect(analyzeSession(r).longestGreenS).toBe(20);
+  });
+
+  it('the base bar between two green runs splits the streak', () => {
+    const r = rows(['green', 0, 20], [null, 0, 10], ['green', 0, 20]);
+    r.slice(20, 30).forEach((row) => (row.kind = 'basebar'));
+    expect(analyzeSession(r).longestGreenS).toBe(20);
+  });
+
+  it('out of view longer than 3 s splits it; a dropout of 3 s or less is forgiven', () => {
+    expect(analyzeSession(rows(['green', 0, 20], [null, 0, 10], ['green', 0, 20])).longestGreenS).toBe(20);
+    expect(analyzeSession(rows(['green', 0, 20], [null, 0, 3], ['green', 0, 20])).longestGreenS).toBe(40);
+  });
+
+  it('a recovery is not counted across a break', () => {
+    const r = rows(['green', 0, 20], ['red', 0.1, 5], [null, 0, 30], ['green', 0, 20]);
+    r.slice(25, 55).forEach((row) => (row.onBreak = true));
+    expect(analyzeSession(r).meanRecoveryS).toBeNull();
   });
 });

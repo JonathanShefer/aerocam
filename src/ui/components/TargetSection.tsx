@@ -22,13 +22,8 @@ export function formatWhen(ms: number, now = Date.now()): string {
   return d.toLocaleDateString(undefined, { day: 'numeric', month: 'short' });
 }
 
-/**
- * A target held less steadily than half the yellow limit makes the colour flicker on its own:
- * the measurement noise is then a big part of the zone.
- */
-export function steadyEnough(steadiness: number, yellowLimit: number): boolean {
-  return steadiness <= yellowLimit / 2;
-}
+import { steadyEnough } from '../targetGuards';
+export { steadyEnough };
 
 const steadyText = (s: number) => `±${(s * 100).toFixed(1)}%`;
 
@@ -67,6 +62,8 @@ interface Props {
   defaultNames: Record<PositionKind, string>;
   /** Yellow zone limit (0.04 = 4 %), to judge how steady a recording was. */
   yellowLimit: number;
+  /** Why targets cannot be recorded or picked right now (a session runs), or null. */
+  lockedReason: string | null;
   onRecord: () => void;
   onCancelRecord: () => void;
   onSave: (name: string, kind: PositionKind) => void;
@@ -118,10 +115,14 @@ export function TargetSection(props: Props) {
     body = (
       <>
         {recorder.status === 'failed' && <p className="hint tone-bad">{recorder.reason}</p>}
-        <button className="btn btn-primary btn-block" onClick={props.onRecord}>
+        <button className="btn btn-primary btn-block" onClick={props.onRecord} disabled={props.lockedReason !== null}>
           Record target (15 s) <kbd>T</kbd>
         </button>
-        {props.handsFree && <p className="hint">From the bike: both open hands for 3 s records a target.</p>}
+        {props.lockedReason !== null ? (
+          <p className="hint">{props.lockedReason}</p>
+        ) : (
+          props.handsFree && <p className="hint">From the bike: both open hands for 3 s records a target.</p>
+        )}
       </>
     );
   }
@@ -139,6 +140,7 @@ export function TargetSection(props: Props) {
               active={p.id === activeId}
               mirror={props.mirror}
               yellowLimit={props.yellowLimit}
+              lockedReason={props.lockedReason}
               onSelect={() => p.kind === 'aero' && props.onSelect(p.id === activeId ? null : p.id)}
               onDelete={() => props.onDelete(p.id)}
             />
@@ -275,11 +277,12 @@ interface RowProps {
   active: boolean;
   mirror: boolean;
   yellowLimit: number;
+  lockedReason: string | null;
   onSelect: () => void;
   onDelete: () => void;
 }
 
-function PositionRow({ position, active, mirror, yellowLimit, onSelect, onDelete }: RowProps) {
+function PositionRow({ position, active, mirror, yellowLimit, lockedReason, onSelect, onDelete }: RowProps) {
   const url = useObjectUrl(position.snapshot);
   // Confirm inside the row: browser confirm() dialogs are not shown everywhere (e.g. embedded pages).
   const [confirming, setConfirming] = useState(false);
@@ -299,13 +302,24 @@ function PositionRow({ position, active, mirror, yellowLimit, onSelect, onDelete
     );
   }
   const aero = position.kind === 'aero';
+  // Picking (or clearing) a target mid-ride would swap the reference: locked while a session runs.
+  const selectLocked = aero && lockedReason !== null;
   return (
     <li className={`position${active ? ' active' : ''}`}>
       <button
         className="position-main"
         onClick={onSelect}
+        disabled={selectLocked}
         aria-pressed={aero ? active : undefined}
-        title={!aero ? `${KIND_LABELS[position.kind]}: recognised while riding` : active ? 'Active target — click to clear' : 'Use as target'}
+        title={
+          !aero
+            ? `${KIND_LABELS[position.kind]}: recognised while riding`
+            : selectLocked
+              ? (lockedReason ?? undefined)
+              : active
+                ? 'Active target — click to clear'
+                : 'Use as target'
+        }
       >
         {url ? <img className={`thumb${mirror ? ' mirrored' : ''}`} src={url} alt="" /> : <span className="thumb" />}
         <span className="position-text">
@@ -334,7 +348,13 @@ function PositionRow({ position, active, mirror, yellowLimit, onSelect, onDelete
           </span>
         )}
       </button>
-      <button className="btn btn-icon" onClick={() => setConfirming(true)} aria-label={`Delete ${position.name}`} title="Delete">
+      <button
+        className="btn btn-icon"
+        onClick={() => setConfirming(true)}
+        disabled={active && lockedReason !== null}
+        aria-label={`Delete ${position.name}`}
+        title={active && lockedReason !== null ? lockedReason : 'Delete'}
+      >
         <Icon name="close" />
       </button>
     </li>

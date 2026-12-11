@@ -1,3 +1,4 @@
+import { STREAK_GAP_MS } from './holdTracker';
 import type { PositionKind } from './positionKind';
 import type { Zone } from './zones';
 
@@ -59,18 +60,21 @@ export const STOP_TRIM_S = 10;
 export const LEAD_MAX_S = 15;
 export const TAIL_MAX_S = 30;
 
-/** Riding = in the tuck (green / yellow), on the base bar or climbing. */
-const riding = (r: SessionRow) => {
+/** In position = in the tuck (green / yellow), on the base bar or climbing: where the ride starts. */
+const inPosition = (r: SessionRow) => {
   const use = timeUseOf(r);
   return use === 'aero' || use === 'basebar' || use === 'climb';
 };
 
+/** On the bike = judged (any zone, red included: a tired slump is still riding) or a recognised position. */
+const onBike = (r: SessionRow) => !r.onBreak && (r.zone !== null || kindOf(r) !== null);
+
 /** Rows cut to the riding part near the ends, renumbered from 0; and the new length in s. */
 export function trimToRiding(rows: readonly SessionRow[], durationS: number): { rows: SessionRow[]; durationS: number } {
-  const first = rows.findIndex(riding);
+  const first = rows.findIndex(inPosition);
   if (first < 0) return { rows: [], durationS: 0 };
   let last = rows.length - 1;
-  while (last > first && !riding(rows[last]!)) last--;
+  while (last > first && !onBike(rows[last]!)) last--;
   const startS = rows[first]!.t <= LEAD_MAX_S ? rows[first]!.t : 0;
   const endS = durationS - rows[last]!.t - 1 <= TAIL_MAX_S ? rows[last]!.t + 1 : durationS;
   return {
@@ -228,8 +232,25 @@ export function analyzeSession(rows: readonly SessionRow[]): SessionAnalysis {
   let firstSlip: number | null = null;
   const recoveries: number[] = [];
   let outSince: number | null = null;
-  active.forEach((r, i) => {
-    if (r.zone === 'green') {
+  // Same rule as the live HoldTracker: a break, the base bar or climbing ends a streak (and an open
+  // recovery); out of view ends it only after more than STREAK_GAP_MS. Indices count active seconds.
+  let i = 0;
+  let gapS = 0;
+  for (const r of rows) {
+    const kind = kindOf(r);
+    if (r.zone === null || r.delta === null) {
+      gapS = !r.onBreak && (kind === null || kind === 'aero') ? gapS + 1 : 0;
+      if (gapS === 0 || gapS * 1000 > STREAK_GAP_MS) {
+        run = 0;
+        outSince = null;
+      }
+      continue;
+    }
+    gapS = 0;
+    if (kind !== null && kind !== 'aero') {
+      run = 0;
+      outSince = null;
+    } else if (r.zone === 'green') {
       run++;
       longest = Math.max(longest, run);
       if (outSince !== null) recoveries.push(i - outSince);
@@ -239,7 +260,8 @@ export function analyzeSession(rows: readonly SessionRow[]): SessionAnalysis {
       if (firstSlip === null) firstSlip = i;
       if (outSince === null) outSince = i;
     }
-  });
+    i++;
+  }
   // Active time axis (pauses removed), so a break does not look like drift.
   const xs = active.map((_, i) => i);
   const ds = active.map((r) => r.delta!);

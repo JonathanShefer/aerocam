@@ -36,7 +36,8 @@ import { useSettings } from './useSettings';
 import { PersonSegmenter } from '../vision/personSegmenter';
 import { HandDetector } from '../vision/handDetector';
 import { GESTURE_HOLD_MS, type HandCommand } from '../vision/handGestures';
-import { doneBeep, gestureBeep, goBeep, savedBeep, tickBeep } from './sounds';
+import { doneBeep, gestureBeep, goBeep, retryBeep, savedBeep, tickBeep } from './sounds';
+import { handsFreeOutcome, HANDS_FREE_RETRY_TEXT, targetLockReason } from './targetGuards';
 import { VisionPipeline } from '../vision/pipeline';
 
 /** Hosted demo build: start with the demo rider when no camera was chosen. */
@@ -279,6 +280,8 @@ export function App({ start = null }: { start?: StartChoice | null }) {
   }, [targetCountdown, training]);
 
   const startTargetRecording = useCallback(() => {
+    // A new target mid-ride would swap the reference and reset the clocks (§7n).
+    if (sessionRunningRef.current) return;
     handsFreeRecording.current = false;
     setPendingTarget(null);
     setTargetCountdown((c) => c ?? TARGET_COUNTDOWN_S);
@@ -296,7 +299,8 @@ export function App({ start = null }: { start?: StartChoice | null }) {
         .then(reloadPositions)
         .then(() => {
           // Only an aero position becomes the target; base bar / climbing ones are recognised.
-          if (kind === 'aero') updateSettings({ activeTargetId: position.id });
+          // Never mid-ride: that would swap the reference the running session is judged against.
+          if (kind === 'aero' && !sessionRunningRef.current) updateSettings({ activeTargetId: position.id });
         });
     },
     [reloadPositions, updateSettings],
@@ -319,8 +323,14 @@ export function App({ start = null }: { start?: StartChoice | null }) {
         setPendingTarget({ rec, snapshot, detection });
         return;
       }
-      // Hands-free: no click needed on the bike — save right away under the next default name.
+      // Hands-free: no click needed on the bike — save right away under the next default name,
+      // unless it moved too much (the Save form would warn): then keep the old target and ask again.
       handsFreeRecording.current = false;
+      if (handsFreeOutcome(rec.steadiness, settingsRef.current.training.yellowAbovePct / 100) === 'retry') {
+        window.setTimeout(retryBeep, 600);
+        setNotice({ text: HANDS_FREE_RETRY_TEXT, tone: 'bad' });
+        return;
+      }
       storePosition({ rec, snapshot, detection }, nextNameRef.current)
         .then(() => window.setTimeout(savedBeep, 600))
         .catch(failed('save the position'));
@@ -353,6 +363,7 @@ export function App({ start = null }: { start?: StartChoice | null }) {
     setTargetCountdown((c) => c ?? HANDS_COUNTDOWN_S);
   }, []);
   const removePosition = (id: string) => {
+    if (sessionRunning && id === activeTargetId) return;
     deletePosition(id)
       .then(reloadPositions)
       .catch(failed('delete the position'));
@@ -665,12 +676,13 @@ export function App({ start = null }: { start?: StartChoice | null }) {
           setNotice({ text: contents.error, tone: 'bad' });
           return;
         }
-        await restoreBackup(contents);
+        const plan = await restoreBackup(contents);
         // Settings come along, but this computer's camera choice stays.
         if (contents.settings) updateSettings({ ...contents.settings, cameraDeviceId: settingsRef.current.cameraDeviceId });
         await Promise.all([reloadPositions(), reloadSessions()]);
         const skipped = contents.skipped > 0 ? ` (${contents.skipped} damaged records left out)` : '';
-        setNotice({ text: `Restored ${contents.positions.length} positions and ${contents.sessions.length} sessions${skipped}.`, tone: 'good' });
+        const kept = plan.keptNewer > 0 ? ` Kept ${plan.keptNewer} newer records already here.` : '';
+        setNotice({ text: `Restored ${plan.positions.length} positions and ${plan.sessions.length} sessions${skipped}.${kept}`, tone: 'good' });
       })
       .catch(failed('restore the backup'));
   };
@@ -942,11 +954,14 @@ export function App({ start = null }: { start?: StartChoice | null }) {
                   defaultNames={defaultNames}
                   yellowLimit={settings.training.yellowAbovePct / 100}
                   handsFree={settings.training.gestureStart && handStatus === 'ready'}
+                  lockedReason={targetLockReason(sessionRunning)}
                   onRecord={startTargetRecording}
                   onCancelRecord={cancelTargetRecording}
                   onSave={saveTarget}
                   onDiscard={() => setPendingTarget(null)}
-                  onSelect={(id) => updateSettings({ activeTargetId: id })}
+                  onSelect={(id) => {
+                    if (!sessionRunning) updateSettings({ activeTargetId: id });
+                  }}
                   onDelete={removePosition}
                   onCompare={() => setCompareOpen(true)}
                   onResetHold={() => training.resetHold()}

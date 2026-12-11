@@ -243,6 +243,7 @@ export class TrainingController {
       // The camera may stand closer or farther than when the target was saved: map it by the marker.
       const align = alignByMarker(target.markerCenter, f.markerCenter, target.metersPerPixel, f.metersPerPixel, 1);
       const upper = this.measureUpper(f, target, align);
+      let rawUpperDelta: number | null = null;
       if (upper && target.upper) {
         let sideRightPx: number | null = null;
         if (upper.centerXPx !== null && target.upper.centerXPx !== null) {
@@ -262,6 +263,7 @@ export class TrainingController {
           if (d) {
             delta = d;
             basis = 'upper';
+            rawUpperDelta = targetDelta(upper.rawAreaPx, f.metersPerPixel, f.cameraWidth, f.cameraHeight, upperTarget)?.delta ?? null;
           }
         }
       }
@@ -270,7 +272,9 @@ export class TrainingController {
       const wholePresent = wholeDelta !== null && wholeDelta > ABSENT_DELTA && raw !== null && raw.delta > ABSENT_DELTA;
       // The whole silhouette can lose the legs and bike for a moment (head dropped low, mask split in
       // two): while the upper body is still there the rider is too. Off the bike it is only the bars.
-      const upperPresent = basis === 'upper' && delta !== null && delta.delta > ABSENT_DELTA;
+      // Like the whole silhouette, this frame's raw area decides, so leaving is not held up by the median.
+      const upperPresent =
+        basis === 'upper' && delta !== null && delta.delta > ABSENT_DELTA && rawUpperDelta !== null && rawUpperDelta > ABSENT_DELTA;
       const present = wholePresent || upperPresent;
       if (delta && present && !this.recorder.isRecording) {
         zone = this.zones.classify(delta.delta, this.thresholds);
@@ -296,7 +300,7 @@ export class TrainingController {
         kind = null;
       }
     }
-    this.hold.add(f.t, zone, kind);
+    this.hold.add(f.t, zone, kind, this.onBreak);
     this.last = {
       delta,
       zone,
@@ -348,12 +352,12 @@ export class TrainingController {
     return this.outline;
   }
 
-  /** Smoothed upper-body area and outline, camera px; null without a split line or a silhouette. */
+  /** Smoothed upper-body area and outline (plus this frame's raw area), camera px; null without a split line or a silhouette. */
   private measureUpper(
     f: TrainingFrame,
     target: TrainingTarget,
     align: Alignment,
-  ): { areaPx: number; headPx: number; widthPx: number; centerXPx: number | null } | null {
+  ): { areaPx: number; rawAreaPx: number; headPx: number; widthPx: number; centerXPx: number | null } | null {
     // Compare like with like: the target's own bars line, moved with the marker to where it lands
     // now. A line the rider drags later applies to new recordings, never to an old target's area.
     // Without a marker on both sides the saved line cannot be placed: the line set now knows the bars.
@@ -368,8 +372,10 @@ export class TrainingController {
     if (s.headTopRow === null || s.upperWidthPx === null) return null;
     const sx = f.cameraWidth / f.maskWidth;
     const sy = f.cameraHeight / f.maskHeight;
+    const rawAreaPx = s.upperPx * sx * sy;
     return {
-      areaPx: this.upperArea.add(f.t, s.upperPx * sx * sy),
+      areaPx: this.upperArea.add(f.t, rawAreaPx),
+      rawAreaPx,
       headPx: this.headHeight.add(f.t, (split - s.headTopRow) * sy),
       widthPx: this.upperWidth.add(f.t, s.upperWidthPx * sx),
       centerXPx: s.centerX === null ? null : this.centerX.add(f.t, s.centerX * sx),

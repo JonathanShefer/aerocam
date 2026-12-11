@@ -48,6 +48,12 @@ export const doneBeep = () =>
     { freq: 1320, at: 0, dur: 0.15 },
     { freq: 1320, at: 0.2, dur: 0.15 },
   ]);
+/** Not saved, try again: two low falling tones (unlike the high saved / done sounds). */
+export const retryBeep = () =>
+  tones([
+    { freq: 520, at: 0, dur: 0.18 },
+    { freq: 390, at: 0.22, dur: 0.3 },
+  ]);
 /** Saved: rising three-note chime. */
 export const savedBeep = () =>
   tones([

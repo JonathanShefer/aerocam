@@ -7,6 +7,8 @@ export const STRIP_STEP_MS = 1000;
 export const STRIP_MS = 5 * 60_000;
 /** A longer gap between updates (tab hidden, frame drop) counts as at most this. */
 export const MAX_STEP_MS = 250;
+/** Out of frame this long or less keeps a green streak (mask dropout); longer ends it. */
+export const STREAK_GAP_MS = 3000;
 
 /** A zone while in aero; base bar / climbing when recognised; null = paused (no target, out of frame, break). */
 export type StripCell = Zone | 'basebar' | 'climb' | null;
@@ -35,7 +37,8 @@ export interface HoldSummary {
 
 /**
  * How well the tuck is held: time per zone, green streaks, and a per-second strip of the last
- * 5 minutes. Pausing (rider out of frame) stops the clocks but keeps the green streak.
+ * 5 minutes. Pausing stops the clocks; the green streak survives only a short dropout
+ * (≤ `STREAK_GAP_MS`) and ends on a break, the base bar or climbing.
  */
 export class HoldTracker {
   private lastT: number | null = null;
@@ -44,6 +47,8 @@ export class HoldTracker {
   private streakMs = 0;
   private bestStreakMs = 0;
   private outMs = 0;
+  /** How long the rider has been out of frame (no zone, no position, no break). */
+  private gapMs = 0;
   private paused = true;
   private strip: StripCell[] = [];
   private stripStart: number | null = null;
@@ -57,6 +62,7 @@ export class HoldTracker {
     this.streakMs = 0;
     this.bestStreakMs = 0;
     this.outMs = 0;
+    this.gapMs = 0;
     this.paused = true;
     this.strip = [];
     this.stripStart = null;
@@ -65,9 +71,9 @@ export class HoldTracker {
 
   /**
    * Call once per processed frame with the current zone (null when not judged) and position
-   * (null when paused; defaults to aero whenever there is a zone).
+   * (null when paused; defaults to aero whenever there is a zone); `onBreak` for a break taken on purpose.
    */
-  add(t: number, zone: Zone | null, kind: PositionKind | null = zone === null ? null : 'aero'): void {
+  add(t: number, zone: Zone | null, kind: PositionKind | null = zone === null ? null : 'aero', onBreak = false): void {
     const dt = this.lastT === null ? 0 : Math.min(MAX_STEP_MS, Math.max(0, t - this.lastT));
     this.lastT = t;
     this.paused = zone === null;
@@ -89,6 +95,10 @@ export class HoldTracker {
     } else if (zone === null) {
       this.outMs = 0;
     }
+    // A streak is time held in the tuck: a break or another position ends it, and so does a pause
+    // longer than a mask dropout.
+    this.gapMs = zone === null && kind === null && !onBreak ? this.gapMs + dt : 0;
+    if (onBreak || (kind !== null && kind !== 'aero') || this.gapMs > STREAK_GAP_MS) this.streakMs = 0;
     this.advanceStrip(t);
   }
 

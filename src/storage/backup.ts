@@ -1,7 +1,7 @@
 import type { SessionRecord } from '../metrics/session';
 import { parseSettings, type Settings } from '../settings/settings';
-import { parsePosition, savePosition, type SavedPosition } from './positions';
-import { MAX_SESSION_ROWS, parseSession, saveSession } from './sessions';
+import { listPositions, parsePosition, savePosition, type SavedPosition } from './positions';
+import { listSessions, MAX_SESSION_ROWS, parseSession, saveSession } from './sessions';
 import { isRecord } from './validate';
 
 /**
@@ -117,8 +117,54 @@ function unpackRecord(raw: Record<string, unknown>): Record<string, unknown> {
   return { ...raw, mask: unpacked, snapshot: blob };
 }
 
-/** Adds the backup's positions and sessions to this browser; same ids are replaced, nothing else is deleted. */
-export async function restoreBackup(contents: BackupContents): Promise<void> {
-  for (const p of contents.positions) await savePosition(p);
-  for (const s of contents.sessions) await saveSession(s);
+/** Same id: the backup's position replaces this browser's only if it was recorded later. */
+export function positionBackupIsNewer(existing: Pick<SavedPosition, 'createdAt'>, backup: Pick<SavedPosition, 'createdAt'>): boolean {
+  return backup.createdAt > existing.createdAt;
+}
+
+/** Same id: a finished copy beats one still in progress; otherwise more rows or a later end wins, a tie keeps this browser's. */
+export function sessionBackupIsNewer(existing: SessionRecord, backup: SessionRecord): boolean {
+  const existingRunning = existing.inProgress === true;
+  const backupRunning = backup.inProgress === true;
+  if (existingRunning !== backupRunning) return existingRunning;
+  return backup.rows.length > existing.rows.length || backup.startedAt + backup.durationS > existing.startedAt + existing.durationS;
+}
+
+export interface RestorePlan<P, S> {
+  positions: P[];
+  sessions: S[];
+  /** Records left alone because this browser already had a newer copy. */
+  keptNewer: number;
+}
+
+/** Which backup records to write: new ids, and clashing ids only where the backup copy is newer. */
+export function planRestore<P extends Pick<SavedPosition, 'id' | 'createdAt'>>(
+  existingPositions: readonly P[],
+  existingSessions: readonly SessionRecord[],
+  backup: { positions: readonly P[]; sessions: readonly SessionRecord[] },
+): RestorePlan<P, SessionRecord> {
+  const posById = new Map(existingPositions.map((p) => [p.id, p]));
+  const sesById = new Map(existingSessions.map((s) => [s.id, s]));
+  let keptNewer = 0;
+  const positions = backup.positions.filter((p) => {
+    const here = posById.get(p.id);
+    const write = !here || positionBackupIsNewer(here, p);
+    if (!write) keptNewer++;
+    return write;
+  });
+  const sessions = backup.sessions.filter((s) => {
+    const here = sesById.get(s.id);
+    const write = !here || sessionBackupIsNewer(here, s);
+    if (!write) keptNewer++;
+    return write;
+  });
+  return { positions, sessions, keptNewer };
+}
+
+/** Adds the backup's positions and sessions to this browser; a same-id record is replaced only by a newer copy, nothing is deleted. */
+export async function restoreBackup(contents: BackupContents): Promise<RestorePlan<SavedPosition, SessionRecord>> {
+  const plan = planRestore(await listPositions(), await listSessions(), contents);
+  for (const p of plan.positions) await savePosition(p);
+  for (const s of plan.sessions) await saveSession(s);
+  return plan;
 }

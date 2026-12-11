@@ -135,6 +135,49 @@ describe('HoldTracker', () => {
     expect(cueDue(10_000, 5_000, 5_000)).toBe(true);
   });
 
+  describe('green streak ends on breaks, other positions and long pauses', () => {
+    function run(h: HoldTracker, t: number, seconds: number, zone: 'green' | null, kind: 'aero' | 'basebar' | 'climb' | null = zone === null ? null : 'aero', onBreak = false): number {
+      for (let i = 0; i < seconds * 10; i++) h.add((t += 100), zone, kind, onBreak);
+      return t;
+    }
+
+    it('a break ends the streak', () => {
+      const h = new HoldTracker();
+      h.add(0, 'green');
+      let t = run(h, 0, 10, 'green');
+      t = run(h, t, 1, null, null, true);
+      run(h, t, 5, 'green');
+      expect(h.summary().currentGreenStreakMs).toBe(5_000);
+      expect(h.summary().bestGreenStreakMs).toBe(10_000);
+    });
+
+    it('climbing or the base bar ends the streak', () => {
+      for (const kind of ['climb', 'basebar'] as const) {
+        const h = new HoldTracker();
+        h.add(0, 'green');
+        let t = run(h, 0, 10, 'green');
+        t = run(h, t, 1, null, kind);
+        run(h, t, 5, 'green');
+        expect(h.summary().currentGreenStreakMs).toBe(5_000);
+      }
+    });
+
+    it('out of frame longer than 3 s ends it; a shorter dropout is forgiven', () => {
+      const long = new HoldTracker();
+      long.add(0, 'green');
+      let t = run(long, 0, 10, 'green');
+      t = run(long, t, 5, null);
+      run(long, t, 5, 'green');
+      expect(long.summary().currentGreenStreakMs).toBe(5_000);
+      const short = new HoldTracker();
+      short.add(0, 'green');
+      t = run(short, 0, 10, 'green');
+      t = run(short, t, 2, null);
+      run(short, t, 5, 'green');
+      expect(short.summary().currentGreenStreakMs).toBe(15_000);
+    });
+  });
+
   it('formats durations', () => {
     expect(formatDuration(0)).toBe('0:00');
     expect(formatDuration(65_900)).toBe('1:05');
@@ -500,6 +543,19 @@ describe('upper-body basis', () => {
     fillRect(bike, w, 30, 46, 70, 50); // bars and stem: 160 px above the line
     fillRect(bike, w, 45, 50, 55, 90);
     expect(c.update(frame(0, bike, 560 * 100)).zone).toBeNull();
+  });
+
+  it('getting off stops the clocks on this frame, not after the upper-body median catches up', () => {
+    const c = new TrainingController(T);
+    c.setTarget(target);
+    let t = 0;
+    for (let i = 0; i < 30; i++) c.update(frame((t += 100), rider(10), 2100 * 100)); // 3 s on the bike
+    const bike = emptyMask(w, w);
+    fillRect(bike, w, 30, 46, 70, 50); // only the bars above the line
+    fillRect(bike, w, 45, 50, 55, 90);
+    // The 3 s smoothed whole area still remembers the rider; the raw frame does not.
+    const r = c.update({ ...frame((t += 100), bike, 560 * 100), smoothedPx: 2100 * 100 });
+    expect(r.zone).toBeNull();
   });
 
   it('a sideways shift towards the image right is the rider moving to their left', () => {

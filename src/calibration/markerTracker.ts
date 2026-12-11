@@ -8,7 +8,10 @@ const TRACK_INTERVAL_MS = 100;
 const SEARCH_INTERVAL_MS = 500;
 
 export interface MarkerReading extends MarkerScale {
-  /** Last seen corners in camera pixels (for the overlay); null when not seen recently. */
+  /**
+   * Last seen corners in camera pixels; kept through missed detections while the scale is known
+   * (locked or hidden), like the scale itself. Null while searching.
+   */
   corners: Corners | null;
   /** Time of the last detection run. */
   detectMs: number;
@@ -24,7 +27,10 @@ export class MarkerTracker {
   private readonly detector = new MarkerDetector();
   private readonly estimator: MarkerScaleEstimator;
   private lastRun = -Infinity;
+  /** Where to look next; null after a miss (search again). */
   private corners: Corners | null = null;
+  /** Last good sighting, kept through misses for alignment. */
+  private lastSeen: Corners | null = null;
   private searchIndex = 0;
   private detectMs = 0;
 
@@ -44,6 +50,7 @@ export class MarkerTracker {
   reset(): void {
     this.estimator.reset();
     this.corners = null;
+    this.lastSeen = null;
     this.lastRun = -Infinity;
     this.searchIndex = 0;
   }
@@ -69,6 +76,7 @@ export class MarkerTracker {
     const found = this.detect(video, view);
     if (found) {
       this.corners = viewToCamera(found, view);
+      this.lastSeen = this.corners;
       this.estimator.add(now, markerSideInCamera(found, view));
       this.searchIndex = 0;
     } else {
@@ -80,7 +88,7 @@ export class MarkerTracker {
 
   reading(now: number): MarkerReading {
     const scale = this.estimator.state(now);
-    return { ...scale, corners: scale.status === 'locked' ? this.corners : null, detectMs: this.detectMs };
+    return { ...scale, corners: scale.status === 'searching' ? null : this.lastSeen, detectMs: this.detectMs };
   }
 
   private detect(video: HTMLVideoElement, view: DetectionView): Corners | null {
