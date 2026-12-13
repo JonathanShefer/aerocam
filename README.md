@@ -19,7 +19,11 @@
   <img src="https://img.shields.io/badge/privacy-video_never_leaves_the_device-2EA44F" alt="Local only">
 </p>
 
-![AeroCam while riding: the silhouette is green because the rider is on target](docs/on-target.jpg)
+![AeroCam landing page](docs/landing.jpg)
+
+![A real ride with AeroCam: the silhouette turns from red to green as the rider gets back into the aero position](docs/ride.gif)
+
+<sub>A real ride on my trainer. Face and the inside of the silhouette are blurred for privacy; the outline the app measures is left sharp.</sub>
 
 ## Why
 
@@ -43,7 +47,18 @@ up, the shoulders open, and the rider does not notice. AeroCam puts a camera in 
 | Yellow | Slipping |
 | Red | Off target, with a cue that says why ("Head up 3.3 cm") |
 
-![Head lifted: the silhouette turns red and the app names the cause](docs/head-up.jpg)
+<table>
+  <tr>
+    <td width="33%"><img src="docs/off-target.jpg" alt="Off target: red, with the cue Shoulders or elbows 13 cm wider"></td>
+    <td width="33%"><img src="docs/slipping.jpg" alt="Slipping: orange, with the cue Head up 1.1 cm"></td>
+    <td width="33%"><img src="docs/on-target.jpg" alt="On target: green"></td>
+  </tr>
+  <tr>
+    <td align="center">Off target</td>
+    <td align="center">Slipping</td>
+    <td align="center">On target</td>
+  </tr>
+</table>
 
 After the ride, a summary shows how long the position was held, green streaks, breaks, fatigue drift and a
 comparison with the previous ride.
@@ -62,8 +77,6 @@ comparison with the previous ride.
 - **Tested.** Every number-producing function has unit tests with synthetic data of known answer
   (about 390 tests in 48 files), plus an end-to-end run with a synthetic camera.
 - **Local data.** Sessions and positions live in IndexedDB, with CSV / JSON export and full backup and restore.
-
-![Guided setup](docs/setup-guide.jpg)
 
 ## Tech stack
 
