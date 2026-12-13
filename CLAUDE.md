@@ -548,12 +548,13 @@ warning level, background adaptation over a long ride, Settings → Your data �
 - Higgsfield (free plan): only `minimax_h3_max` generates (7.5 credits for 5 s 480p with start + end frames);
   2.5 credits left. A corrected orbit (same distance, full turn to the front) is ready to send after a top-up.
 - **Public site (2026-11-03, user's choice to put it online; they decide who gets the link):**
-  https://jonathanshefer.github.io/aerocam-site/ — repo `JonathanShefer/aerocam-site` holds only the built site.
-  `npm run build:site` → `site-dist/` (intro at the root, app under `app/`, base `/aerocam-site/`). The public
+  https://jonathanshefer.github.io/aerocam/ — served by GitHub Pages from the `gh-pages` branch of this repo
+  (moved here from `JonathanShefer/aerocam-site` on 2026-12-13; that repo now only redirects old links).
+  `npm run build:site` → `site-dist/` (intro at the root, app under `app/`, base `/aerocam/`). The public
   intro swaps the web tunnel photo for Unsplash `photo4.jpg`; only Unsplash photos, the user's own three-view
-  sheet and the Higgsfield clip made from it go up. To update: build, copy `site-dist` into a clone of the repo,
+  sheet and the Higgsfield clip made from it go up. To update: build, copy `site-dist` into a checkout of the `gh-pages` branch,
   commit, push.
-- **Source backup:** private repo https://github.com/JonathanShefer/aerocam (`origin`, all branches pushed
+- **Source:** public repo (since 2026-12-13) https://github.com/JonathanShefer/aerocam (`origin`, all branches pushed
   2026-11-03). Push after each commit the user confirms. Reference media and MediaPipe files are git-ignored.
 
 ## 7n. Simpler settings, safe rides (2026-11-03, not committed / not bike-checked)

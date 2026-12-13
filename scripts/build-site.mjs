@@ -7,7 +7,7 @@ import { copyFileSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 
-const SITE_BASE = '/aerocam-site/';
+const SITE_BASE = '/aerocam/';
 const root = join(dirname(fileURLToPath(import.meta.url)), '..');
 const out = join(root, 'site-dist');
 const intro = join(root, 'design/intro');

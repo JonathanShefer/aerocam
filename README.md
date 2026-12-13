@@ -6,8 +6,8 @@
 </p>
 
 <p align="center">
-  <a href="https://jonathanshefer.github.io/aerocam-site/"><b>Live site</b></a> |
-  <a href="https://jonathanshefer.github.io/aerocam-site/app/?start=demo"><b>Try the demo rider (no camera needed)</b></a>
+  <a href="https://jonathanshefer.github.io/aerocam/"><b>Live site</b></a> |
+  <a href="https://jonathanshefer.github.io/aerocam/app/?start=demo"><b>Try the demo rider (no camera needed)</b></a>
 </p>
 
 <p align="center">
