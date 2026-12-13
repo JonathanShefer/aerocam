@@ -21,9 +21,9 @@
 
 ![AeroCam landing page](docs/landing.jpg)
 
-![A real ride with AeroCam: the silhouette turns from red to green as the rider gets back into the aero position](docs/ride.gif)
+https://github.com/user-attachments/assets/b907910f-9d4b-40c5-9069-113edb45ac0c
 
-<sub>A real ride on my trainer. Face and the inside of the silhouette are blurred for privacy; the outline the app measures is left sharp.</sub>
+<sub>A real ride on my trainer: the silhouette turns from red to green as I get back into my aero position. Face and the inside of the silhouette are blurred for privacy; the outline the app measures is left sharp.</sub>
 
 ## Why
 
